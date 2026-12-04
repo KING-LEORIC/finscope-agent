@@ -1,0 +1,20 @@
+# FinSight AI v7 backend (Python 3.13)
+
+# HTTP API and environment settings
+fastapi==0.165.1
+uvicorn==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+
+# CSV ingestion and Parquet storage
+pandas==2.3.3
+pyarrow==26.0.1
+
+# LLM client; model and credentials are configured in backend/.env
+openai==3.63.0
+
+# Tests, API contract validation, and linting
+pytest==9.2.0
+httpx==0.29.0
+jsonschema==4.26.0
+ruff==0.17.6
