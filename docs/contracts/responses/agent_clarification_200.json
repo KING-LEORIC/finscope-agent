@@ -1,0 +1,19 @@
+{
+  "intent": "DETAIL",
+  "status": "NEED_CLARIFICATION",
+  "message": "어느 기업을 조회할까요?",
+  "search": null,
+  "detail": null,
+  "comparison": null,
+  "analysis": null,
+  "suggestions": [
+    "기업명을 입력하세요."
+  ],
+  "context": {
+    "corp_codes": [],
+    "last_intent": null
+  },
+  "warnings": [
+    "MOCK_DATA"
+  ]
+}

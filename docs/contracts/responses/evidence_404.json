@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "EVIDENCE_NOT_FOUND",
+    "message": "근거를 찾을 수 없습니다.",
+    "request_id": "mock-request",
+    "details": {}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "INCOMPATIBLE_BASIS",
+    "message": "비교 기준이 일치하지 않습니다.",
+    "request_id": "mock-request",
+    "details": {}
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "error": {
+    "code": "COMPANY_NOT_FOUND",
+    "message": "기업을 찾을 수 없습니다.",
+    "request_id": "mock-request",
+    "details": {}
+  }
+}

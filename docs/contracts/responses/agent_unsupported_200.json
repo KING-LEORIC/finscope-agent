@@ -1,0 +1,19 @@
+{
+  "intent": "UNSUPPORTED",
+  "status": "UNSUPPORTED",
+  "message": "5년 추이는 지원하지 않습니다.",
+  "search": null,
+  "detail": null,
+  "comparison": null,
+  "analysis": null,
+  "suggestions": [
+    "예시기업 1을 분석해줘"
+  ],
+  "context": {
+    "corp_codes": [],
+    "last_intent": null
+  },
+  "warnings": [
+    "MOCK_DATA"
+  ]
+}

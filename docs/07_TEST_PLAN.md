@@ -1,0 +1,133 @@
+# TEST PLAN | 담당자별 파일 시험 순서
+
+v7.0 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
+
+각 담당 섹션을 위에서 아래로 실행한다. 시험은 구현과 동시에 작성하고 Day4~5 회귀한다. T01~T11은 기존 SRS 추적 ID 유지. 파일은 저장소 루트 기준이다.
+
+## A · PM / Frontend
+
+| 순서 | Day | 테스트 파일 | ID | 합격 기준 |
+|---:|---|---|---|---|
+| 01 | 1 | `docs/contracts/examples/test_examples.cjs` | T08/T09 | 46개 응답 중 200 의미 검증, 초기/필터 Mock, 81개 근거, 취소·오류; Ajv 실제 설치 후 구조 검증 |
+| 02 | 2 | `frontend/src/tests/client.test.ts` | T09 | 정상/422/404/409/503/500, JSON 오류, abort/stale, 요청-응답 ID, 17개 변이 |
+| 03 | 2 | `frontend/src/tests/FinanceTable.test.tsx` | T08 | Decimal 문자열, N/A와 0, 근거·단위 표시 |
+| 04 | 2 | `frontend/src/tests/ExplorePage.test.tsx` | T02/T08/T09 | 최초 진입 자동 POST {}, loading→rows/KPI/total, 0건·503/500·재시도, 초기화·페이지·필터·취소, StrictMode stale |
+| 05 | 3 | `frontend/src/tests/pages.test.tsx` | T08/T11 | 4화면·라우팅·키보드·차트·비교 제한·분석 상태·Agent 패널; 선택 기능 구현 시 추가 |
+| 06 | 4 | `frontend/e2e/platform.spec.ts` | T08/T09 | 실제 API 초기 목록(LLM 없이)→검색→상세→근거→비교→Agent, mock/real 전환, 장애 |
+| 07 | 5 | `docs/TEST_RESULTS.md` | T01~T11 | npm build·회귀 결과, 환경·미실행·발표 제한 기록 |
+
+**실행:** frontend에서 `npm run test -- --run`, `npm run build`, `npx playwright test`.
+
+## B · Data Engineer
+
+| 순서 | Day | 테스트 파일 | ID | 합격 기준 |
+|---:|---|---|---|---|
+| 01 | 1 | `backend/tests/test_loader.py` | T01 | 21컬럼, 앞자리 0, 영문, 결측, 원본 해시·문자열 |
+| 02 | 2 | `backend/tests/test_etl.py` | T01 | Parquet raw string 보존, 원자적 저장, 단위 불일치 ETL 실패, 품질 보고서 |
+| 03 | 2 | `backend/tests/test_repository.py` | T01/T04 | 기업 인덱스·근거 ID 재현성, 중복·IS/CIS 라벨 충돌·기간명 공란·복수 실패 |
+| 04 | 3 | `backend/tests/test_real_data.py` | T04 | 실제 삼성전자 9계정·6지표·전전기 ROE N/A·원문 행; C 검토 |
+| 05 | 4~5 | `backend/tests/test_real_data.py` | T01/T04 | 원본 해시/단위 재현·데이터 예외 회귀 |
+
+**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q` (실데이터/LLM/성능은 아래 마커 사용).
+
+## C · AI Engineer
+
+| 순서 | Day | 테스트 파일 | ID | 합격 기준 |
+|---:|---|---|---|---|
+| 01 | 1 | `backend/tests/test_metrics.py` | T03/T04 | Decimal 50자리, 0/음수 분모, 반올림, ROE, 원문 단위 |
+| 02 | 2 | `backend/tests/test_trends.py` | T03 | 엄격 증가/감소, 동일값·결측·기수·부호 |
+| 03 | 2 | `backend/tests/test_service.py` | T04 | 45개 값·15시리즈, 근거, 결측 상태·기간 |
+| 04 | 2 | `backend/tests/test_screening.py` | T02/T03 | 초기 {}: 기본 KRW, 20개·전체 total/평균, 결측 포함, null 마지막·동률 코드, AND·외화·페이지 경계·제외 수 |
+| 05 | 2 | `backend/tests/test_comparison.py` | T05 | 2~5개, 중복 금지, 통화/FS/기간/보고서 불일치, 차이·N/A·단위 경고 |
+| 06 | 3 | `backend/tests/test_generator.py` | T06 | 없는 근거·외부 원인·새 숫자 거절, fact_id/기업/기간 연결, fallback·unavailable·deadline |
+| 07 | 4 | `backend/tests/test_live_llm.py` | T06/T07 | 실제 질문 5건, SDS 21개 사례는 C/D 공동 단위 회귀, 키 없으면 SKIP |
+| 08 | 5 | `backend/tests/test_metrics.py` | T03/T04 | 전체 수식·실데이터 회귀, B와 확인 |
+
+**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q` (실데이터/LLM/성능은 아래 마커 사용).
+
+## D · Agent Engineer / Backend
+
+| 순서 | Day | 테스트 파일 | ID | 합격 기준 |
+|---:|---|---|---|---|
+| 01 | 1 | `docs/contracts/validate_contract.py` | T09 | 7 API, 38 모델, 81 근거, 기본값 및 fixture |
+| 02 | 1 | `docs/contracts/validate_responses.py` | T09 | 46개 fixture·33 상태 조합, 요청 기본값과 applied 일치 |
+| 03 | 1 | `docs/contracts/validate_negative.py` | T09 | 17개 변이 거부 |
+| 04 | 2 | `backend/tests/test_router.py` | T07 | SDS 21개 사례, 의도·조건·문맥·금지 입력 |
+| 05 | 3 | `backend/tests/test_agent.py` | T07/T11 | 최대 4도구, injection, timeout 전후·공유 재시도·부분 성공·미지원; 선택 기능 |
+| 06 | 3 | `backend/tests/test_api.py` | T09/T02 | health 200/503/500, POST {} 초기 목록과 기본값, 준비 전 503, LLM 없이 200, 7 API 정상/422/404/409/503/500, CORS |
+| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 46개 fixture·17개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null |
+| 08 | 4 | `backend/tests/test_performance.py` | T10 | 실데이터 warm 검색/상세 각 20회 p95, 환경 기록 |
+| 09 | 5 | `backend/tests/test_api.py` | T09 | 실제 API·장애 및 회귀 |
+
+**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q` (실데이터/LLM/성능은 아래 마커 사용).
+
+## 실행 명령 (개발 파일 구현 후)
+저장소 루트에서 최초 1회 CSV를 복사한다. 팀이 Python/Node 버전을 고정한 후 다음 명령을 README에 검증해 반영한다.
+```bash
+cd backend
+python -m venv .venv
+# OS에 맞게 .venv 활성화
+python -m pip install -r requirements.txt
+python -m app.data.etl
+python -m pytest -m 'not real_data and not live_llm and not performance' -q
+python -m pytest -m real_data -q
+python -m uvicorn app.main:app --port 8000
+```
+다른 터미널에서:
+```bash
+cd frontend
+npm ci
+npm run test -- --run
+npm run build
+npx playwright install chromium
+npx playwright test
+```
+수동 시연용 `npm run dev`는 별도 터미널에서 실행한다. Playwright는 A가 webServer를 설정하되 이미 서버가 실행된 경우 재사용한다.
+Day4에는 백엔드에서 `python -m pytest -m performance -q` 및 키가 있을 때 `python -m pytest -m live_llm -q` 실행. npm scripts와 Playwright webServer/환경 구성은 A가 구현한다. live_llm은 단위 테스트 기본 경로에서 제외한다. 테스트 로그의 통과/실패/skip/실행환경/시간을 TEST_RESULTS.md에 기록한다.
+
+## 시연 순서
+1. 기업 탐색: 첫 화면에 기본 기업 목록이 자동으로 표시되는지 확인 → 부채비율 100% 이하 및 영업이익률 10% 이상 검색 → 결과 수/정렬/근거 확인.
+2. 상세: 삼성전자 코드 005930 → 3기간 차트와 당기 영업이익률 13.07%, 부채비율 29.94% 확인.
+3. 비교: 동일 KRW/CFS인 삼성전자와 SK하이닉스(실제 데이터 확인 후 선택) → 비교표/차트/AI 요약.
+4. Agent: “최근 3기간 영업이익이 계속 감소한 기업을 찾아줘” → 필터·표·차트·근거·한계 표시. “최근 5년” 요청에는 미지원 안내.
+5. 장애 시연: LLM 실패, N/A, 비교 기준 불일치 중 하나를 재현.
+
+
+## 설계 패키지 자체 검증 (구현 전)
+저장소 루트에서:
+```bash
+python -m pip install jsonschema
+python docs/contracts/validate_contract.py
+python docs/contracts/validate_responses.py
+python docs/contracts/validate_negative.py
+tsc --strict --noEmit --target ES2022 --lib ES2022,DOM --module commonjs docs/contracts/examples/*.ts
+# Node 참조 시험 (별도 임시 디렉터리로 컴파일)
+tsc --strict --target ES2022 --lib ES2022,DOM --module commonjs --outDir /tmp/finsight-contract-ts docs/contracts/examples/*.ts
+node docs/contracts/examples/test_examples.cjs /tmp/finsight-contract-ts
+```
+TypeScript는 팀 설치 환경에서 실행한다. 전체 OpenAPI 규격 검증 도구 및 실제 HTTP 시험은 별도다.
+
+
+## 기능별 인수 테스트
+| 대상 | 필수 사례 | 담당 |
+|---|---|---|
+| health | ready/503/500, LLM 키와 별개 | D/A |
+| search | 최초 POST `{}` · KRW 첫 페이지 최대 20개 · 전체 total/평균 · 15개 값·2시리즈·6평균, 0건/페이지 초과, 제외 수, 입력 422 | C/D/A |
+| detail | 27계정+18지표, 15시리즈, 누락/404, 기간 교차 일치 | B/C/D/A |
+| evidence | 원문/ID/행/스냅샷, 404 및 일부 근거 실패 유지 | B/D/A |
+| compare | 2~5개, 차이 (n−1)×15, 409, 선택 변경 시 이전 응답 폐기 | C/D/A |
+| analyze | llm/fallback/unavailable, 근거 검증, 기존 표 유지 | C/D/A |
+| agent | SEARCH/DETAIL/COMPARE/ANALYZE, PARTIAL/재질문/미지원, 최대 4도구 | D/C/A |
+
+46개 fixture 전체는 [API 명세](04_API_SPEC.md)와 [manifest](contracts/response_scenarios.json)로 추적한다. 각 409/503/500의 setup을 테스트에서 별도로 재현한다.
+
+## 결과 기록 양식 (Day5 docs/TEST_RESULTS.md)
+| 시험 ID | 기능 ID | 파일/명령 | 실행 환경 | 기대값 | 실제값 | PASS/FAIL/SKIP | 담당/조치 |
+|---|---|---|---|---|---|---|---|
+| T01~T11 중 하나 | F/N ID | 실제 실행 명령 | 버전/CSV 해시/모델 | 합격 기준 | 관측값 | 미실행은 SKIP | 담당·재시험 |
+
+정적 검사, 실제 CSV, 실제 API/React, 실제 LLM/성능을 각각 기록한다. 하나라도 미실행인 필수 검증은 완료로 표시하지 않는다.
+
+
+## 공동 검증 원칙
+Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 시험, Day4 실데이터/E2E/LLM/성능. Ajv 8 2020-12를 설치 후 46개 fixture 및 17개 변이 전체에 createValidator를 적용한다. Node 참조 시험은 Ajv 없이 의미 검증만 수행한다. FastAPI 자동 명세는 기준 API 계약서와 의미 비교하며 Pydantic custom 검증은 실제 요청/응답 시험을 별도로 수행한다. 409/503/500은 각각 setup을 재현한다. 원본·실제 앱·LLM 미실행은 SKIP이며 mock 통과로 대체하지 않는다.

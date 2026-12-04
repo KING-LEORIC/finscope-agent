@@ -1,0 +1,64 @@
+{
+  "applied": {
+    "query": "",
+    "currency": "KRW",
+    "fs_div": null,
+    "period": "current",
+    "filters": [],
+    "trends": [
+      {
+        "key": "operating_income",
+        "direction": "decreasing"
+      }
+    ],
+    "sort": {
+      "key": "revenue",
+      "direction": "desc"
+    },
+    "page": 2,
+    "page_size": 20
+  },
+  "universe_count": 3,
+  "total": 3,
+  "excluded_missing": 0,
+  "page": 2,
+  "page_size": 20,
+  "rows": [],
+  "averages": [
+    {
+      "key": "operating_margin",
+      "value": "9.00",
+      "count": 3
+    },
+    {
+      "key": "net_margin",
+      "value": "9.00",
+      "count": 3
+    },
+    {
+      "key": "debt_ratio",
+      "value": "57.14",
+      "count": 2
+    },
+    {
+      "key": "current_ratio",
+      "value": "200.00",
+      "count": 2
+    },
+    {
+      "key": "revenue_growth",
+      "value": "0.00",
+      "count": 3
+    },
+    {
+      "key": "roe",
+      "value": "7.04",
+      "count": 2
+    }
+  ],
+  "warnings": [
+    "MOCK_DATA",
+    "UNIT_SCALE_UNVERIFIED",
+    "TREND_ALL_PERIODS"
+  ]
+}

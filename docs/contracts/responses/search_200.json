@@ -1,0 +1,926 @@
+{
+  "applied": {
+    "query": "",
+    "currency": "KRW",
+    "fs_div": null,
+    "period": "current",
+    "filters": [],
+    "trends": [
+      {
+        "key": "operating_income",
+        "direction": "decreasing"
+      }
+    ],
+    "sort": {
+      "key": "revenue",
+      "direction": "desc"
+    },
+    "page": 1,
+    "page_size": 20
+  },
+  "universe_count": 3,
+  "total": 3,
+  "excluded_missing": 0,
+  "page": 1,
+  "page_size": 20,
+  "rows": [
+    {
+      "company": {
+        "corp_code": "00000001",
+        "stock_code": "000001",
+        "corp_name": "예시기업 1",
+        "rcept_no": "20260301000001",
+        "fs_div": "CFS",
+        "currency": "KRW",
+        "bsns_year": 2025,
+        "reprt_code": "11011"
+      },
+      "values": [
+        {
+          "key": "assets",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "220",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-assets-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "liabilities",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "80",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "equity",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "140",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-equity-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_assets",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "80",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-current_assets-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_liabilities",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "40",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-current_liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "revenue",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "100",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_income",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "10",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-operating_income-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "net_income",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "10",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-net_income-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_cash_flow",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "23",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-operating_cash_flow-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_margin",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "10.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-operating_income-current",
+            "mock-00000001-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "net_margin",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "10.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-net_income-current",
+            "mock-00000001-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "debt_ratio",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "57.14",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-liabilities-current",
+            "mock-00000001-equity-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_ratio",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "200.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-current_assets-current",
+            "mock-00000001-current_liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "revenue_growth",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "0.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-revenue-current",
+            "mock-00000001-revenue-previous"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "roe",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "7.41",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000001-net_income-current",
+            "mock-00000001-equity-current",
+            "mock-00000001-equity-previous"
+          ],
+          "warnings": []
+        }
+      ],
+      "series": [
+        {
+          "corp_code": "00000001",
+          "key": "revenue",
+          "points": [
+            {
+              "key": "revenue",
+              "period": "two_back",
+              "period_label": "제1기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000001-revenue-two_back"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "revenue",
+              "period": "previous",
+              "period_label": "제2기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000001-revenue-previous"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "revenue",
+              "period": "current",
+              "period_label": "제3기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000001-revenue-current"
+              ],
+              "warnings": []
+            }
+          ]
+        },
+        {
+          "corp_code": "00000001",
+          "key": "operating_income",
+          "points": [
+            {
+              "key": "operating_income",
+              "period": "two_back",
+              "period_label": "제1기",
+              "value": "30",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000001-operating_income-two_back"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "operating_income",
+              "period": "previous",
+              "period_label": "제2기",
+              "value": "20",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000001-operating_income-previous"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "operating_income",
+              "period": "current",
+              "period_label": "제3기",
+              "value": "10",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000001-operating_income-current"
+              ],
+              "warnings": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": {
+        "corp_code": "00000002",
+        "stock_code": "000002",
+        "corp_name": "예시기업 2",
+        "rcept_no": "20260301000002",
+        "fs_div": "CFS",
+        "currency": "KRW",
+        "bsns_year": 2025,
+        "reprt_code": "11011"
+      },
+      "values": [
+        {
+          "key": "assets",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "220",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-assets-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "liabilities",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "80",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "equity",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "140",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-equity-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_assets",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "80",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-current_assets-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_liabilities",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "40",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-current_liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "revenue",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "100",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_income",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "9",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-operating_income-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "net_income",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "9",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-net_income-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_cash_flow",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "23",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-operating_cash_flow-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_margin",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "9.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-operating_income-current",
+            "mock-00000002-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "net_margin",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "9.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-net_income-current",
+            "mock-00000002-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "debt_ratio",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "57.14",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-liabilities-current",
+            "mock-00000002-equity-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_ratio",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "200.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-current_assets-current",
+            "mock-00000002-current_liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "revenue_growth",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "0.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-revenue-current",
+            "mock-00000002-revenue-previous"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "roe",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "6.67",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000002-net_income-current",
+            "mock-00000002-equity-current",
+            "mock-00000002-equity-previous"
+          ],
+          "warnings": []
+        }
+      ],
+      "series": [
+        {
+          "corp_code": "00000002",
+          "key": "revenue",
+          "points": [
+            {
+              "key": "revenue",
+              "period": "two_back",
+              "period_label": "제1기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000002-revenue-two_back"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "revenue",
+              "period": "previous",
+              "period_label": "제2기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000002-revenue-previous"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "revenue",
+              "period": "current",
+              "period_label": "제3기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000002-revenue-current"
+              ],
+              "warnings": []
+            }
+          ]
+        },
+        {
+          "corp_code": "00000002",
+          "key": "operating_income",
+          "points": [
+            {
+              "key": "operating_income",
+              "period": "two_back",
+              "period_label": "제1기",
+              "value": "29",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000002-operating_income-two_back"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "operating_income",
+              "period": "previous",
+              "period_label": "제2기",
+              "value": "19",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000002-operating_income-previous"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "operating_income",
+              "period": "current",
+              "period_label": "제3기",
+              "value": "9",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000002-operating_income-current"
+              ],
+              "warnings": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "company": {
+        "corp_code": "00000003",
+        "stock_code": "000003",
+        "corp_name": "예시기업 3",
+        "rcept_no": "20260301000003",
+        "fs_div": "CFS",
+        "currency": "KRW",
+        "bsns_year": 2025,
+        "reprt_code": "11011"
+      },
+      "values": [
+        {
+          "key": "assets",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "220",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-assets-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "liabilities",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "80",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "equity",
+          "period": "current",
+          "period_label": "제3기",
+          "value": null,
+          "unit": "KRW",
+          "status": "MISSING_AMOUNT",
+          "evidence_ids": [
+            "mock-00000003-equity-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_assets",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "80",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-current_assets-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_liabilities",
+          "period": "current",
+          "period_label": "제3기",
+          "value": null,
+          "unit": "KRW",
+          "status": "MISSING_AMOUNT",
+          "evidence_ids": [
+            "mock-00000003-current_liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "revenue",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "100",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_income",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "8",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-operating_income-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "net_income",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "8",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-net_income-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_cash_flow",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "23",
+          "unit": "KRW",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-operating_cash_flow-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "operating_margin",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "8.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-operating_income-current",
+            "mock-00000003-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "net_margin",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "8.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-net_income-current",
+            "mock-00000003-revenue-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "debt_ratio",
+          "period": "current",
+          "period_label": "제3기",
+          "value": null,
+          "unit": "%",
+          "status": "MISSING_AMOUNT",
+          "evidence_ids": [
+            "mock-00000003-liabilities-current",
+            "mock-00000003-equity-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "current_ratio",
+          "period": "current",
+          "period_label": "제3기",
+          "value": null,
+          "unit": "%",
+          "status": "MISSING_AMOUNT",
+          "evidence_ids": [
+            "mock-00000003-current_assets-current",
+            "mock-00000003-current_liabilities-current"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "revenue_growth",
+          "period": "current",
+          "period_label": "제3기",
+          "value": "0.00",
+          "unit": "%",
+          "status": "OK",
+          "evidence_ids": [
+            "mock-00000003-revenue-current",
+            "mock-00000003-revenue-previous"
+          ],
+          "warnings": []
+        },
+        {
+          "key": "roe",
+          "period": "current",
+          "period_label": "제3기",
+          "value": null,
+          "unit": "%",
+          "status": "MISSING_AMOUNT",
+          "evidence_ids": [
+            "mock-00000003-net_income-current",
+            "mock-00000003-equity-current",
+            "mock-00000003-equity-previous"
+          ],
+          "warnings": []
+        }
+      ],
+      "series": [
+        {
+          "corp_code": "00000003",
+          "key": "revenue",
+          "points": [
+            {
+              "key": "revenue",
+              "period": "two_back",
+              "period_label": "제1기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000003-revenue-two_back"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "revenue",
+              "period": "previous",
+              "period_label": "제2기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000003-revenue-previous"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "revenue",
+              "period": "current",
+              "period_label": "제3기",
+              "value": "100",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000003-revenue-current"
+              ],
+              "warnings": []
+            }
+          ]
+        },
+        {
+          "corp_code": "00000003",
+          "key": "operating_income",
+          "points": [
+            {
+              "key": "operating_income",
+              "period": "two_back",
+              "period_label": "제1기",
+              "value": "28",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000003-operating_income-two_back"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "operating_income",
+              "period": "previous",
+              "period_label": "제2기",
+              "value": "18",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000003-operating_income-previous"
+              ],
+              "warnings": []
+            },
+            {
+              "key": "operating_income",
+              "period": "current",
+              "period_label": "제3기",
+              "value": "8",
+              "unit": "KRW",
+              "status": "OK",
+              "evidence_ids": [
+                "mock-00000003-operating_income-current"
+              ],
+              "warnings": []
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "averages": [
+    {
+      "key": "operating_margin",
+      "value": "9.00",
+      "count": 3
+    },
+    {
+      "key": "net_margin",
+      "value": "9.00",
+      "count": 3
+    },
+    {
+      "key": "debt_ratio",
+      "value": "57.14",
+      "count": 2
+    },
+    {
+      "key": "current_ratio",
+      "value": "200.00",
+      "count": 2
+    },
+    {
+      "key": "revenue_growth",
+      "value": "0.00",
+      "count": 3
+    },
+    {
+      "key": "roe",
+      "value": "7.04",
+      "count": 2
+    }
+  ],
+  "warnings": [
+    "MOCK_DATA",
+    "UNIT_SCALE_UNVERIFIED",
+    "TREND_ALL_PERIODS"
+  ]
+}

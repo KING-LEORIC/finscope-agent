@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "입력 형식 또는 범위가 올바르지 않습니다.",
+    "request_id": "mock-request",
+    "details": {
+      "issues": [
+        {
+          "loc": [
+            "path",
+            "evidence_id"
+          ],
+          "message": "URL-safe 형식이어야 합니다."
+        }
+      ]
+    }
+  }
+}

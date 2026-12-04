@@ -1,0 +1,24 @@
+{
+  "evidence_id": "mock-00000001-operating_income-current",
+  "company": {
+    "corp_code": "00000001",
+    "stock_code": "000001",
+    "corp_name": "예시기업 1",
+    "rcept_no": "20260301000001",
+    "fs_div": "CFS",
+    "currency": "KRW",
+    "bsns_year": 2025,
+    "reprt_code": "11011"
+  },
+  "sj_div": "IS",
+  "account_id": "dart_OperatingIncomeLoss",
+  "account_nm": "영업이익",
+  "account_detail": "-",
+  "period": "current",
+  "period_label": "제3기",
+  "amount": "10",
+  "raw_amount": "10",
+  "source_row_ids": [
+    7
+  ]
+}

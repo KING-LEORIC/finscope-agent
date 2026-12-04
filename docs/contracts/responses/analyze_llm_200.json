@@ -1,0 +1,22 @@
+{
+  "mode": "llm",
+  "summary": "예시기업 1의 영업이익이 세 기간에 걸쳐 감소했습니다.",
+  "sections": [
+    {
+      "title": "수익성",
+      "text": "영업이익 감소가 관찰됩니다. 외부 원인은 확인할 수 없습니다.",
+      "evidence_ids": [
+        "mock-00000001-operating_income-two_back",
+        "mock-00000001-operating_income-previous",
+        "mock-00000001-operating_income-current"
+      ]
+    }
+  ],
+  "warnings": [
+    "MOCK_DATA"
+  ],
+  "corp_codes": [
+    "00000001"
+  ],
+  "period": "current"
+}

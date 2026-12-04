@@ -1,0 +1,10 @@
+﻿data/*.csv
+data/raw/
+data/processed/
+.env
+backend/.env
+backend/.venv/
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/

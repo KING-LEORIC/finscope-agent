@@ -1,0 +1,64 @@
+{
+  "applied": {
+    "query": "없는기업",
+    "currency": "KRW",
+    "fs_div": null,
+    "period": "current",
+    "filters": [],
+    "trends": [
+      {
+        "key": "operating_income",
+        "direction": "decreasing"
+      }
+    ],
+    "sort": {
+      "key": "revenue",
+      "direction": "desc"
+    },
+    "page": 1,
+    "page_size": 20
+  },
+  "universe_count": 3,
+  "total": 0,
+  "excluded_missing": 0,
+  "page": 1,
+  "page_size": 20,
+  "rows": [],
+  "averages": [
+    {
+      "key": "operating_margin",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "net_margin",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "debt_ratio",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "current_ratio",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "revenue_growth",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "roe",
+      "value": null,
+      "count": 0
+    }
+  ],
+  "warnings": [
+    "MOCK_DATA",
+    "UNIT_SCALE_UNVERIFIED",
+    "TREND_ALL_PERIODS"
+  ]
+}

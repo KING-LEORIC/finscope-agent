@@ -1,0 +1,13 @@
+{
+  "mode": "unavailable",
+  "summary": "분석에 사용할 수 있는 근거가 부족합니다.",
+  "sections": [],
+  "warnings": [
+    "LLM_UNAVAILABLE",
+    "MOCK_DATA"
+  ],
+  "corp_codes": [
+    "00000001"
+  ],
+  "period": "current"
+}

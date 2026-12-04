@@ -1,0 +1,82 @@
+# CHANGELOG | 설계 개편 이력 및 검증
+
+v7.0 · 2026-12-04 · A 책임 / 전원 검토
+
+## 1. v5 개편 범위 (이전 이력)
+v4.1 ZIP(69개 파일, Markdown 13개)을 기준으로 한다. 기능 추가 없이 중복과 참조 흐름을 정리했다. 계약 파일과 참고 이미지의 내용은 보존한다.
+
+| 기존 | v5 위치 | 변경 |
+|---|---|---|
+| README | README | 저장소 루트 기준 안내 및 필독 순서 |
+| 01_SRS | 01_SRS | 요구사항·완료 조건 중심 |
+| 05_DATA_PROFILE + 02_SDS 데이터/계산 + 01 수식 | 02_DATA_SPEC | 원본 조사, 계정 매핑, ETL, 계산 정책 한곳에 통합 |
+| 02_SDS + 10_RESPONSE_IMPLEMENTATION | 03_SDS | 모듈 인터페이스와 반환/수신 코드 통합 |
+| 06_API_CONTRACT + 09_RESPONSE_SPEC + 09A_RESPONSE_FIELD_REFERENCE | 04_API_SPEC | API별 요청·응답·필드·예외·테스트·45개 예시 연결 |
+| 07_UI_SPEC | 05_UI_SPEC | 화면 및 UX 중심, 필드 상세는 API 명세 참조 |
+| 03_FILE_STRUCTURE + 04_EXECUTION_PLAN 일정 | 06_DEVELOPMENT_PLAN | 파일별 소유권, 순서, 5일 게이트 및 인수인계 |
+| 04_EXECUTION_PLAN 시험 | 07_TEST_PLAN | 추적 매트릭스·실행 명령·합격 및 결과 기록 |
+| 08_REVIEW_REPORT + 11_V4_REVIEW_REPORT | CHANGELOG | 과거 변경·검증·남은 과제 요약 |
+
+## 2. 이전 이력 (기존 보고서에 기록된 결과)
+- v2 → v3: SDS 한국어화, 7개 API 및 38개 모델, 공통 오류, TypeScript, 정적 검사 1,655회, 합성 Evidence 81개. 검색 15개 값 및 2시리즈, 비교 첫 기업 기준 차이, 분석 대상/기간, 근거 raw_amount 명시. 삼성전자 문서값 6개 지표 재계산. 원본 CSV/실제 앱은 미검증.
+- v3 → v4: wire 계약 유지, 45개 완전한 응답 fixture 및 33개 endpoint/status 조합, 응답 수신 코드와 상태별 UI 가이드. 정적 검사 1,730회 및 2,350회, TypeScript strict 통과 기록. 422 예시는 API별 입력 위치에 맞게 수정.
+- v4 → v4.1: 응답 가이드와 필드 사전을 분리하여 가독성 개선. v5에서는 두 문서를 별도 유지하지 않고 API 계약과 통합했다.
+
+## 3. v5 설계 결정 (이전 이력)
+- ZIP 배치를 실제 저장소 구조로 변경: README는 루트, 문서 및 계약·참고자료는 docs/ 아래. 문서 버전 v5.0, OpenAPI 버전 4.0.0 유지.
+- C의 `backend/tests/test_service.py`를 신규 개발 작업으로 명시했다(실제 구현 파일 미포함). 상세 결과의 45개 값, 시리즈, 근거 및 결측 회귀 검증을 담당한다. A/D 파일 작성 시점 표현을 맞췄다.
+- 기존 비교 기준(첫 기업), 내부 Decimal 50자리, 페이지 초과 시 첫 페이지 안내, 일부 근거 조회 실패 시 나머지 유지, 런타임 검증기 주입 방식은 유지한다. 팀 Day1 합의 대상.
+- Python/Node/라이브러리 실제 설치 버전, LLM 공급자/모델/키, runtime schema validator 구현 방식은 아직 결정하지 않았다.
+- 4인 5일 일정은 팀 역량과 실제 환경에 따라 달라진다. Day3 연동 미달 시 선택 기능부터 중단하며 필수 기능 미완료를 성공으로 기록하지 않는다.
+
+## 4. v5 검증 결과
+| 검사 | 결과 |
+|---|---|
+| validate_contract.py | PASS — 1,730 정적 검사 호출, 7 API / 38 스키마 / 81 근거 |
+| validate_responses.py | PASS — 2,350 정적 검사 호출, 45 시나리오 / 33 조합 |
+| TypeScript 수신 참조 코드 | PASS — tsc strict/noEmit |
+| 문서 객체 필드명 대조 | PASS — 21개 모델 / 106개 필드 및 4개 POST 요청의 필드·필수 여부 |
+| 7개 정상 응답 발췌 / 4개 POST 요청 | PASS — 전체 fixture와 값 일치 |
+| 45개 시나리오 참조 | PASS — 누락 없음 |
+| 상대 링크/앵커 | PASS — 133개 참조 검사 |
+| 파일별 소유권 및 시험 파일명 | PASS — 91개 경로 중복 없음, 20개 시험 파일 소유권 확인 |
+| 기존 contracts 및 references | PASS — 56개 파일 바이트 동일 |
+| 삼성전자 6개 지표 | PASS — 문서 기록값으로 재계산: 13.07, 13.55, 29.94, 232.76, 10.88, 10.78% |
+
+1,730 및 2,350은 기존 스크립트의 정적 검사 호출 횟수이며 독립 테스트 수나 실제 API 요청 횟수가 아니다. 검사 범위가 일부 겹친다. 추가 문서 검사는 필드명/필수 여부, 예시, 링크, 소유권 중심이며 모든 자연어 문장의 완전한 의미 검증을 보장하지 않는다.
+
+## 5. v5 남은 검증 (v6에도 해당)
+원본 CSV 해시·전수 ETL 및 DART 원문 대조, 실제 API/React·E2E, 실제 LLM·성능, 팀 환경 설치 재현은 미실행. 금액 단위 스케일과 실제 결산기간도 미확인이다. OpenAPI 전체 규격의 별도 공식 검증은 하지 않았다. 구현 후 TEST PLAN의 조건으로 시험 결과를 기록한다.
+
+## 6. v6 수정 사항 (이번 버전)
+| 대상 | 변경 | 책임 |
+|---|---|---|
+| 명칭 | `docs/contracts/openapi.json` → `docs/contracts/api_contract.json`; API 계약서로 통일, FastAPI `/openapi.json` URL/표준 키 유지 | D |
+| API | 7개 경로, 38개 모델, 기존 정상 구조 및 45개 응답 유지; 계약 버전 4.1.0, 부정 입력·응답 제약 강화 | D |
+| DATA/SDS | Decimal 내부 모델·Protocol, DI, QueryPlan, 구조화된 LLM 출력, 기간/중복/정밀도/근거 ID/단위 기준 구체화 | B/C/D |
+| UI | 검증기, Mock fetch, ID별 근거, 요청 취소·응답 동일성, 공통 컴포넌트 및 상태 관리 | A/D |
+| 일정 | Day1 health/React mock, Day2 검색·상세·근거, Day3 전체 연결. 누락 파일과 담당자 추가 | A/D |
+| 테스트 | 구조·의미 부정 사례 17개 및 Node 참조 시험 추가 | 전원 |
+
+## 7. v6 실제 정적/참조 검증 결과
+| 시험 | 결과 |
+|---|---|
+| validate_contract.py | PASS — 1,730 정적 검사, 7 경로/38 스키마/81 합성 근거 |
+| validate_responses.py | PASS — 2,369 정적 검사, 45 응답/33 HTTP 조합 |
+| validate_negative.py | PASS — 17개 변이: 구조 11개, 의미 6개 |
+| TypeScript strict | PASS — 수신 코드, Mock fetch, 검증기 |
+| Node 참조 시험 | PASS — 120개 검사(의미, Mock, client; 81개 근거 ID 포함) |
+| Python 내부 계약 참조 | PASS — 구문 컴파일 |
+| 기존 응답 fixture/manifest/mock/참고 이미지 | PASS — 51개 파일 바이트 동일 |
+| JSON 파싱 및 문서 상대 링크/앵커 | PASS — 151개 링크/앵커 |
+| API 필드 및 required | PASS — 38개 모델의 기존 필드/필수 여부 보존 |
+
+검사 호출 횟수는 독립 시험 수가 아니며 일부 중복된다. API 계약서의 JSON Schema를 Python jsonschema로 확인했고 전체 OpenAPI 규격 전용 검증기는 미설치로 미실행했다. Node에서 Ajv 실제 설치 및 구조 검증은 미실행(컴파일러 주입 부분은 참조 시험). 실제 FastAPI, React 앱, ETL, LLM, 성능 시험은 소스 앱 및 원본 CSV가 없으므로 미실행이다. 팀은 Day1 설치 환경과 원본의 단위/기수, 데이터 가정, LLM 공급자 및 키를 확정해야 한다. 검증되지 않은 원본 금액은 원문 수치 참고용으로만 표시한다. v6는 실행 가능한 앱이 아니라 설계 및 계약 참조 패키지다.
+
+## v7 — 개발자 접근성 및 초기 목록
+- 첨부 예시의 트리·파일별 소유권 형식을 채택하되 기존 React/FastAPI/Parquet 설계를 유지. `00_DIRECTORY_STRUCTURE.md` 추가. 구현 예정 파일과 제공 파일 구분.
+- `06_DEVELOPMENT_PLAN.md`, `07_TEST_PLAN.md`를 A~D별 Day/구현 순서/시험 파일 기준으로 재편. 기존 파일 작업과 T01~T11 추적 ID 유지, `ExplorePage.test.tsx` 추가 계획.
+- 기존 검색 API에 JSON `{}`를 전송하는 초기 목록 동작 명시. 별도 GET은 추가하지 않음. 기본 KRW/당기/매출 내림차순/20개. 초기 응답 `search_initial_200.json` 및 Mock 분기·회귀 시험 추가. 기존 45개 응답 유지.
+- 계약 JSON 및 wire 타입은 변경하지 않음(4.1.0 유지). 기존 API 경로 7개, 모델 38개, 근거 81개, HTTP 상태 조합 33개.
+- 검증: 계약 1,794회, 응답 46개/2,516회, 비정상 17개, TypeScript strict 및 Node 124회 통과. 검사 호출 횟수는 독립 시험 수가 아니다.
+- 원본 CSV, 실제 FastAPI/React 앱, 실제 Ajv 및 LLM·성능 검증은 미실행. 초기 Mock은 합성 기업 3개의 고정 예시이며 검색 계산을 대신하지 않는다.
