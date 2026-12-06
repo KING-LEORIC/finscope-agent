@@ -1,10 +1,31 @@
-﻿data/*.csv
+﻿# Data (원본 CSV·Parquet 제외)
+data/*.csv
 data/raw/
 data/processed/
+*.parquet
+
+# Environment & Secrets (예시 파일 .env.example은 공유 대상이므로 제외하지 않음)
 .env
 backend/.env
+frontend/.env
+frontend/.env.local
+
+# Python / Backend
 backend/.venv/
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend / Playwright
 frontend/node_modules/
 frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
+
+# OS
+.DS_Store
+Thumbs.db
