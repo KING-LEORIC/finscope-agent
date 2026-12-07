@@ -105,12 +105,12 @@ describe('API 클라이언트 및 계약 검증', () => {
     expect(validate('DetailResult', mutatedDecimal)).toBe(false);
 
     // 3) unavailable 모드에서 sections 비어있지 않은 변이 거부
-    const mutatedUnavailable = structuredClone(fixtures.analyze_unavailable_response) as Record<string, unknown>;
+    const mutatedUnavailable = structuredClone(fixtures.analysis_unavailable_response) as Record<string, unknown>;
     mutatedUnavailable.sections = [{ title: '금지', text: '금지', evidence_ids: [] }];
     expect(validate('AnalysisResult', mutatedUnavailable)).toBe(false);
 
     // 4) Agent OK 상태에서 주 패널(search) null 변이 거부
-    const mutatedAgent = structuredClone(fixtures.agent_search_response) as Record<string, unknown>;
+    const mutatedAgent = structuredClone(fixtures.agent_response) as Record<string, unknown>;
     mutatedAgent.search = null;
     expect(validate('AgentResponse', mutatedAgent)).toBe(false);
   });
