@@ -1,21 +1,21 @@
 # FinSight AI | 프로젝트 디렉토리 구조 및 파일별 담당표
 
-v7.2 · React + FastAPI · 4인 / 5일
+v7.3 · React + FastAPI · 4인 / 5일
 
-첨부 예시의 형식(트리 + 파일별 담당 및 설명)을 적용했다. 예시의 PostgreSQL/RAG/정적 UI 구조를 가져오지 않고 v6의 React + FastAPI + Parquet 설계를 유지했다. **제공**은 설계 ZIP에 실제 포함된 파일, **구현**은 개발자가 작성할 예정 파일, **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. `*`는 동일 담당의 파일 묶음이다.
+첨부 예시의 형식(트리 + 파일별 담당 및 설명)을 적용했다. 예시의 PostgreSQL/RAG/정적 UI 구조를 가져오지 않고 기존 React + FastAPI 설계를 유지하고 SQLite 및 상장 필터를 추가한다. **제공**은 설계 ZIP에 실제 포함된 파일, **구현**은 개발자가 작성할 예정 파일, **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. `*`는 동일 담당의 파일 묶음이다.
 
 ## 1. 전체 저장소 구조
 ```text
 finsight/
-├── .gitignore  # [A · 구현] CSV/Parquet/.env/node_modules 제외
+├── .gitignore  # [A · 구현] CSV/SQLite/.env/node_modules 제외
 ├── README.md  # [A · 제공] 킥오프·읽는 순서
 ├── backend/
-│   ├── .env.example  # [D · 구현] LLM 설정 예시
+│   ├── .env.example  # [D · 구현] 환경변수 설정 예시
 │   ├── pytest.ini  # [D · 구현] pytest 경로·마커 설정
-│   ├── requirements.txt  # [D · 구현] Python 의존성 고정
+│   ├── requirements.txt  # [D · 구현] Python 의존성 고정(requests 추가, sqlite3 표준 라이브러리)
 │   ├── app/
 │   │   ├── __init__.py  # [D · 구현] 패키지 초기화
-│   │   ├── main.py  # [D · 구현] Day1 health·오류 handler·준비 상태, Day2 routes, Day3 lifespan 통합
+│   │   ├── main.py  # [D · 구현] Day1 health·오류 handler·준비 상태, Day2 routes, Day3 lifespan 통합(B 준비 함수 호출)
 │   │   ├── agent/
 │   │   │   ├── __init__.py  # [D · 구현] 패키지 초기화
 │   │   │   ├── router.py  # [D · 구현] 질문→검증 QueryPlan
@@ -29,7 +29,7 @@ finsight/
 │   │   │   └── deps.py  # [D · 구현] 의존성 주입 및 테스트 override
 │   │   ├── core/
 │   │   │   ├── __init__.py  # [D · 구현] 패키지 초기화
-│   │   │   ├── config.py  # [D · 구현] 환경 설정·루트 경로
+│   │   │   ├── config.py  # [D · 구현] 환경변수 및 공통 경로 관리
 │   │   │   ├── errors.py  # [D · 구현] 도메인 오류 타입
 │   │   │   ├── internal_models.py  # [D · 구현] Decimal 기반 dataclass, 정규 요청
 │   │   │   ├── protocols.py  # [D · 구현] Repository/Finance/LLM/Agent Protocol
@@ -38,7 +38,11 @@ finsight/
 │   │   ├── data/
 │   │   │   ├── __init__.py  # [B · 구현] 패키지 초기화
 │   │   │   ├── account_map.py  # [B · 구현] 9개 표준 계정 및 exact allowlist
-│   │   │   ├── etl.py  # [B · 구현] Parquet·품질 보고서
+│   │   │   ├── database.py  # [B · 구현] SQLite 연결/트랜잭션/검증
+│   │   │   ├── schema.sql  # [B · 구현] DB DDL (docs/db/schema.sql 참조)
+│   │   │   ├── etl.py  # [B · 구현] SQLite 초기 적재·품질 보고서
+│   │   │   ├── krx_loader.py  # [B · 구현] CSV/API 정규화·검증
+│   │   │   ├── listing_sync.py  # [B · 구현] 상장 목록 원자적 갱신
 │   │   │   ├── loader.py  # [B · 구현] CSV 문자열 읽기·검증
 │   │   │   └── repository.py  # [B · 구현] 기업 조회·근거·중복 처리
 │   │   ├── finance/
@@ -53,12 +57,17 @@ finsight/
 │   │       ├── client.py  # [C · 구현] SDK 어댑터·시간 제한
 │   │       ├── generator.py  # [C · 구현] claim 검증·fallback
 │   │       └── prompts.py  # [C · 구현] 분석용 근거 제한 프롬프트
+│   ├── scripts/
+│   │   ├── init_db.py  # [B · 구현] 최초 DB 구축 CLI
+│   │   └── sync_krx.py  # [B · 구현] 서버 중지 후 수동 갱신 CLI
 │   └── tests/
 │       ├── conftest.py  # [D · 구현] fake repo/generator fixture
 │       ├── test_agent.py  # [D · 구현] mock tool/LLM, timeout, injection
 │       ├── test_api.py  # [D · 구현] HTTP 및 응답 계약 / 초기 무필터 목록 회귀
 │       ├── test_comparison.py  # [C · 구현] 통화/FS/기간 차단·N/A
 │       ├── test_contract.py  # [D · 구현] FastAPI 자동 생성 명세 및 wire 예시 대조
+│       ├── test_krx_loader.py  # [B · 구현] CSV/API 및 시장별 응답 검증
+│       ├── test_listing_sync.py  # [B · 구현] 성공/실패/원자성/하루 1회
 │       ├── test_etl.py  # [B · 구현] 행 보존·원자적 저장
 │       ├── test_generator.py  # [C · 구현] 환각/실패/근거 ID 검증
 │       ├── test_live_llm.py  # [C · 구현] 실제 질문 5건, 키 필요
@@ -72,12 +81,14 @@ finsight/
 │       ├── test_service.py  # [C · 구현] 45개 값·15개 시리즈·근거·누락 상태
 │       ├── test_trends.py  # [C · 구현] 동일값/결측/부호/기간
 │       └── fixtures/
+│           ├── krx_mini.csv  # [B · 구현] 상장/미매칭/코넥스 합성 fixture
 │           └── mini.csv  # [B · 구현] 합성 원본 21컬럼 및 예외
 ├── data/
 │   ├── processed/
-│   │   ├── financials.parquet  # [B · 생성물] 정제 산출물 (자동 생성)
+│   │   ├── finsight.db  # [B · 생성물] SQLite 데이터베이스 (자동 생성)
 │   │   └── quality_report.json  # [B · 생성물] 품질 보고서 (자동 생성)
 │   └── raw/
+│       ├── krx_listings_20261204.csv  # [B · 원본] API seed (Git 제외)
 │       └── dart_financials_2025_all.csv  # [B · 원본] 원본 복사 (Git 제외)
 ├── docs/
 │   ├── 00_DIRECTORY_STRUCTURE.md  # [A · 제공] 전체 파일 트리와 소유권
@@ -89,6 +100,10 @@ finsight/
 │   ├── 06_DEVELOPMENT_PLAN.md  # [A · 제공] 파일 소유권·일정
 │   ├── 07_TEST_PLAN.md  # [A · 제공] 시험 기준 (B/C/D 검토)
 │   ├── 08_INTERNAL_INTERFACE_SPEC.md  # [D · 제공] 내부 함수·스키마·인수인계 (B/C 검토, A 승인)
+│   ├── 09_DATABASE_SPEC.md  # [B · 제공] ERD·DDL·갱신 정책
+│   ├── db/
+│   │   ├── schema.sql  # [B · 제공] 실행 가능한 참조 DDL
+│   │   └── verify_db.py  # [B · 제공] 실제 CSV 적재/매칭 검증 (앱 아님)
 │   ├── CHANGELOG.md  # [A · 제공] 변경 이력·검증 및 한계
 │   ├── TEST_RESULTS.md  # [A · 구현] 결과/미통과/환경/시연 제한
 │   ├── contracts/
@@ -167,13 +182,13 @@ finsight/
 | 담당 | 소유 경로 | Reviewer | 완료 목표 |
 |---|---|---|---|
 | A · PM/Frontend | frontend 전체, README/기획/UI/일정/시험 문서 | D/C | D1 mock·초기 진입, D2 탐색/상세, D3 비교/Agent, D4 E2E, D5 발표 |
-| B · Data | data, backend/app/data, 데이터 fixture·테스트 | C | D1 loader, D2 ETL/repo, D3 실데이터 |
+| B · Data | data, backend/app/data, backend/scripts, 데이터 fixture·테스트, docs/09_DATABASE_SPEC.md·docs/db | C | D1 loader, D2 ETL/repo, D3 실데이터 |
 | C · AI | backend/app/finance, backend/app/llm, 계산·LLM 테스트 | B/D | D1 metrics, D2 조회·검색·비교, D3 generator, D4 LLM 평가 |
 | D · Agent/Backend | backend/app/core·api·agent·main, 계약 원본·08 내부 명세와 API/Agent 테스트 | A/C | D1 계약/health, D2 목록·상세·근거, D3 통합, D4 성능 |
 
 `docs/contracts/examples/`는 A의 TypeScript 참조 파일과 D의 Python 참조 파일로 소유권을 나눈다. 전체 구현 순서는 [DEVELOPMENT PLAN](06_DEVELOPMENT_PLAN.md), 테스트 순서는 [TEST PLAN](07_TEST_PLAN.md).
 
 ## 3. Git 충돌 방지
-각 파일의 단일 소유자가 변경한다. 다른 담당의 파일은 직접 수정하지 말고 소유자에게 요청한다. Day1 공통 계약 먼저 병합, 변경 시 D가 계약·타입·fixture를 같은 PR에서 갱신하고 A/B/C 확인. CSV·Parquet·키는 커밋하지 않는다.
+각 파일의 단일 소유자가 변경한다. 다른 담당의 파일은 직접 수정하지 말고 소유자에게 요청한다. Day1 공통 계약 먼저 병합, 변경 시 D가 계약·타입·fixture를 같은 PR에서 갱신하고 A/B/C 확인. CSV·SQLite(.db/-wal/-shm)·키는 커밋하지 않는다.
 
-v7.2 ZIP은 B의 `backend/app/data/loader.py`, `backend/tests/test_loader.py`, `backend/tests/fixtures/mini.csv` 수정본을 포함한다. 그 외 실제 앱 파일은 포함하지 않는다. 현재 저장소에서 변경본만 선별 반영한다.
+v7.3 ZIP은 설계·계약·참조 DDL/검증 스크립트만 포함한다. 기존 v7.2 ZIP에 실제 앱 파일이 없었던 것과 동일하게 팀 저장소 코드를 포함하거나 덮어쓰지 않는다. 현재 저장소에서 변경본만 선별 반영한다.
