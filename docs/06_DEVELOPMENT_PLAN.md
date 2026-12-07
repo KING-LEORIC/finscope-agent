@@ -1,14 +1,14 @@
 # DEVELOPMENT PLAN | 담당자별 파일 구현 순서
 
-v7.0 · 4인 / 5일 · 저장소 루트 기준 · 구현 파일 중 앱 구현 대상은 계획이며 ZIP에 미포함
+v7.1 · 4인 / 5일 · 저장소 루트 기준 · 구현 파일 중 앱 구현 대상은 계획이며 ZIP에 미포함
 
-전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다.
+전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다. 내부 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)와 참조 코드에 따른다. 기존 순번과 담당은 유지한다. v7.1 추가 문서/예제는 D Day1 보완 작업이며 B/C 검토, A 승인 대상이다.
 
 ## 공통 인수인계 게이트
 | 시점 | 전달 | 산출물 / 합격 기준 |
 |---|---|---|
-| Day1 오전 | D → A/B/C | API 계약서·공통 모델·Protocol·types·mock 합의, 정적 검사 통과 |
-| Day1 오후 | B → C | AccountBundle 계약·mini.csv, fake repository 합의 |
+| Day1 오전 | D → A/B/C | API 계약서·공통 모델·Protocol·types·mock 합의, 08 내부 명세와 예제 검사, D 미확정 항목 승인 |
+| Day1 오후 | B → C | AccountBundle 27개·Value/Evidence·mini.csv, fake repository 및 08 인수 기준 합의 |
 | Day1 종료 | A/D | React mock 진입·초기 목록, health 기본 서버(준비 전 503, override 200) |
 | Day2 | B → C/D | ETL·repository·품질 보고서, T01 통과 |
 | Day2 | C → D | detail/screen/compare, fake repo 시험 통과 |
@@ -196,7 +196,9 @@ Reviewer: A (HTTP) / C (Agent)
 | 09 | `docs/contracts/validate_contract.py` | 정적 계약 검증 | mock_examples, api_contract |
 | 10 | `docs/contracts/validate_responses.py` | 응답 계약 검증 | scenarios, API 계약서 |
 | 11 | `docs/contracts/validate_negative.py` | 17개 변이 검증 | semantic_rules, fixtures |
-| 12 | `docs/contracts/examples/internal_contract.py` | 내부 모델/Protocol 참조 | SDS |
+| 12 | `docs/contracts/examples/internal_contract.py` | 내부 모델/Protocol 참조, AgentResponse 보완 승인 | SDS / 08 |
+| 12a | `docs/08_INTERNAL_INTERFACE_SPEC.md` | 전체 내부 스키마·함수·오류·인수인계 (제공 문서 검토) | SDS / DATA / API 계약 |
+| 12b | `docs/contracts/examples/internal_flow_example.py` | 합성 전달 참조 예제 검사 | internal_contract / mock |
 | 13 | `backend/requirements.txt` | Python 의존성 고정 | — |
 | 14 | `backend/.env.example` | LLM 설정 예시 | — |
 | 15 | `backend/pytest.ini` | pytest 경로·마커 설정 | — |

@@ -1,6 +1,6 @@
 # FinSight AI | 프로젝트 디렉토리 구조 및 파일별 담당표
 
-v7.0 · React + FastAPI · 4인 / 5일
+v7.1 · React + FastAPI · 4인 / 5일
 
 첨부 예시의 형식(트리 + 파일별 담당 및 설명)을 적용했다. 예시의 PostgreSQL/RAG/정적 UI 구조를 가져오지 않고 v6의 React + FastAPI + Parquet 설계를 유지했다. **제공**은 설계 ZIP에 실제 포함된 파일, **구현**은 개발자가 작성할 예정 파일, **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. `*`는 동일 담당의 파일 묶음이다.
 
@@ -88,6 +88,7 @@ finsight/
 │   ├── 05_UI_SPEC.md  # [A · 제공] 4개 화면 설계
 │   ├── 06_DEVELOPMENT_PLAN.md  # [A · 제공] 파일 소유권·일정
 │   ├── 07_TEST_PLAN.md  # [A · 제공] 시험 기준 (B/C/D 검토)
+│   ├── 08_INTERNAL_INTERFACE_SPEC.md  # [D · 제공] 내부 함수·스키마·인수인계 (B/C 검토, A 승인)
 │   ├── CHANGELOG.md  # [A · 제공] 변경 이력·검증 및 한계
 │   ├── TEST_RESULTS.md  # [A · 구현] 결과/미통과/환경/시연 제한
 │   ├── contracts/
@@ -101,6 +102,7 @@ finsight/
 │   │   ├── validate_responses.py  # [D · 제공] 응답 계약 검증
 │   │   ├── examples/
 │   │   │   ├── internal_contract.py  # [D · 제공] 내부 모델/Protocol 참조
+│   │   │   ├── internal_flow_example.py  # [D · 제공] 합성 내부 전달 예제 및 검사
 │   │   │   ├── mock_fetch.ts  # [A · 제공] HTTP mock·ID 조회
 │   │   │   ├── response_client.ts  # [A · 제공] 수신/매핑 참조 코드
 │   │   │   ├── test_examples.cjs  # [A · 제공] Node 참조 코드 회귀
@@ -164,7 +166,7 @@ finsight/
 | A · PM/Frontend | frontend 전체, README/기획/UI/일정/시험 문서 | D/C | D1 mock·초기 진입, D2 탐색/상세, D3 비교/Agent, D4 E2E, D5 발표 |
 | B · Data | data, backend/app/data, 데이터 fixture·테스트 | C | D1 loader, D2 ETL/repo, D3 실데이터 |
 | C · AI | backend/app/finance, backend/app/llm, 계산·LLM 테스트 | B/D | D1 metrics, D2 조회·검색·비교, D3 generator, D4 LLM 평가 |
-| D · Agent/Backend | backend/app/core·api·agent·main, 계약 원본과 API/Agent 테스트 | A/C | D1 계약/health, D2 목록·상세·근거, D3 통합, D4 성능 |
+| D · Agent/Backend | backend/app/core·api·agent·main, 계약 원본·08 내부 명세와 API/Agent 테스트 | A/C | D1 계약/health, D2 목록·상세·근거, D3 통합, D4 성능 |
 
 `docs/contracts/examples/`는 A의 TypeScript 참조 파일과 D의 Python 참조 파일로 소유권을 나눈다. 전체 구현 순서는 [DEVELOPMENT PLAN](06_DEVELOPMENT_PLAN.md), 테스트 순서는 [TEST PLAN](07_TEST_PLAN.md).
 

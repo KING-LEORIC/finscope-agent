@@ -1,8 +1,8 @@
 # TEST PLAN | 담당자별 파일 시험 순서
 
-v7.0 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
+v7.1 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
 
-각 담당 섹션을 위에서 아래로 실행한다. 시험은 구현과 동시에 작성하고 Day4~5 회귀한다. T01~T11은 기존 SRS 추적 ID 유지. 파일은 저장소 루트 기준이다.
+각 담당 섹션을 위에서 아래로 실행한다. 시험은 구현과 동시에 작성하고 Day4~5 회귀한다. T01~T11은 기존 SRS 추적 ID 유지. 파일은 저장소 루트 기준이다. 내부 데이터 전달 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 기존 T01~T11 ID와 시험 파일은 유지한다.
 
 ## A · PM / Frontend
 
@@ -24,7 +24,7 @@ v7.0 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 |---:|---|---|---|---|
 | 01 | 1 | `backend/tests/test_loader.py` | T01 | 21컬럼, 앞자리 0, 영문, 결측, 원본 해시·문자열 |
 | 02 | 2 | `backend/tests/test_etl.py` | T01 | Parquet raw string 보존, 원자적 저장, 단위 불일치 ETL 실패, 품질 보고서 |
-| 03 | 2 | `backend/tests/test_repository.py` | T01/T04 | 기업 인덱스·근거 ID 재현성, 중복·IS/CIS 라벨 충돌·기간명 공란·복수 실패 |
+| 03 | 2 | `backend/tests/test_repository.py` | T01/T04 | 기업 인덱스·AccountBundle 27슬롯·Decimal/None·근거 참조 및 ID 재현성, 중복·IS/CIS 라벨 충돌·기간명 공란·복수 실패 |
 | 04 | 3 | `backend/tests/test_real_data.py` | T04 | 실제 삼성전자 9계정·6지표·전전기 ROE N/A·원문 행; C 검토 |
 | 05 | 4~5 | `backend/tests/test_real_data.py` | T01/T04 | 원본 해시/단위 재현·데이터 예외 회귀 |
 
@@ -36,7 +36,7 @@ v7.0 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 |---:|---|---|---|---|
 | 01 | 1 | `backend/tests/test_metrics.py` | T03/T04 | Decimal 50자리, 0/음수 분모, 반올림, ROE, 원문 단위 |
 | 02 | 2 | `backend/tests/test_trends.py` | T03 | 엄격 증가/감소, 동일값·결측·기수·부호 |
-| 03 | 2 | `backend/tests/test_service.py` | T04 | 45개 값·15시리즈, 근거, 결측 상태·기간 |
+| 03 | 2 | `backend/tests/test_service.py` | T04 | 공통 모델과 fake repo로 45개 값·15시리즈, 근거, 결측 상태·기간 |
 | 04 | 2 | `backend/tests/test_screening.py` | T02/T03 | 초기 {}: 기본 KRW, 20개·전체 total/평균, 결측 포함, null 마지막·동률 코드, AND·외화·페이지 경계·제외 수 |
 | 05 | 2 | `backend/tests/test_comparison.py` | T05 | 2~5개, 중복 금지, 통화/FS/기간/보고서 불일치, 차이·N/A·단위 경고 |
 | 06 | 3 | `backend/tests/test_generator.py` | T06 | 없는 근거·외부 원인·새 숫자 거절, fact_id/기업/기간 연결, fallback·unavailable·deadline |
@@ -52,10 +52,11 @@ v7.0 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 | 01 | 1 | `docs/contracts/validate_contract.py` | T09 | 7 API, 38 모델, 81 근거, 기본값 및 fixture |
 | 02 | 1 | `docs/contracts/validate_responses.py` | T09 | 46개 fixture·33 상태 조합, 요청 기본값과 applied 일치 |
 | 03 | 1 | `docs/contracts/validate_negative.py` | T09 | 17개 변이 거부 |
+| 03a | 1 | `docs/contracts/examples/internal_flow_example.py` | T04/T09 | 합성 AccountBundle 27개, 상세·검색·비교·분석 사실·AgentResponse 8개 사례; 실제 앱 검사와 별개 |
 | 04 | 2 | `backend/tests/test_router.py` | T07 | SDS 21개 사례, 의도·조건·문맥·금지 입력 |
 | 05 | 3 | `backend/tests/test_agent.py` | T07/T11 | 최대 4도구, injection, timeout 전후·공유 재시도·부분 성공·미지원; 선택 기능 |
 | 06 | 3 | `backend/tests/test_api.py` | T09/T02 | health 200/503/500, POST {} 초기 목록과 기본값, 준비 전 503, LLM 없이 200, 7 API 정상/422/404/409/503/500, CORS |
-| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 46개 fixture·17개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null |
+| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 46개 fixture·17개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null, 공통 내부 모델 → wire 필드 변환 및 Agent 패널 |
 | 08 | 4 | `backend/tests/test_performance.py` | T10 | 실데이터 warm 검색/상세 각 20회 p95, 환경 기록 |
 | 09 | 5 | `backend/tests/test_api.py` | T09 | 실제 API·장애 및 회귀 |
 
@@ -100,6 +101,7 @@ python -m pip install jsonschema
 python docs/contracts/validate_contract.py
 python docs/contracts/validate_responses.py
 python docs/contracts/validate_negative.py
+python docs/contracts/examples/internal_flow_example.py
 tsc --strict --noEmit --target ES2022 --lib ES2022,DOM --module commonjs docs/contracts/examples/*.ts
 # Node 참조 시험 (별도 임시 디렉터리로 컴파일)
 tsc --strict --target ES2022 --lib ES2022,DOM --module commonjs --outDir /tmp/finsight-contract-ts docs/contracts/examples/*.ts
