@@ -1,0 +1,100 @@
+// Recharts 반응형 선 그래프 구성 요소 참조 목적
+// - CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis : 다중 기간/기업 추이 시각화
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+// 차트 전용 유한 number 변환 헬퍼 참조 목적
+// - chartPoints : OK 및 유효 숫자만 그래프로 변환하고 결측은 null 유지
+import { chartPoints } from '../api/client';
+// 시계열 데이터 타입 참조 목적
+// - Series : 3기간(전전기→전기→당기) 포인트 배열 타입 보장
+import type { Series } from '../api/types';
+
+/**
+ * 3기간 재무 추이를 선 그래프로 그리되 결측 구간 연결을 금지(connectNulls=false)하고 툴팁에 원문을 유지하는 차트
+ */
+
+export type ChartSeriesItem = {
+  name: string;
+  series: Series;
+};
+
+type TrendChartProps = {
+  title: string;
+  unit: string;
+  items: ChartSeriesItem[];
+};
+
+const COLORS = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#dc2626'];
+
+/**
+ * 동일 단위(금액 또는 %)의 1~5개 시계열을 단일 축 선 그래프로 렌더링
+ */
+export function TrendChart({ title, unit, items }: TrendChartProps) {
+  if (items.length === 0) return null;
+
+  const basePoints = chartPoints(items[0].series);
+  // X축 기간 라벨별로 각 기업(시리즈)의 y 좌표와 원문 문자열을 병합
+  const data = basePoints.map((bp, idx) => {
+    const row: Record<string, string | number | null> = {
+      label: bp.label,
+    };
+    items.forEach((item, sIdx) => {
+      const pt = chartPoints(item.series)[idx];
+      row[`s_${sIdx}`] = pt?.y ?? null;
+      row[`raw_${sIdx}`] = pt?.original.value ?? 'N/A';
+    });
+    return row;
+  });
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
+        <span className="text-xs text-slate-500">단위: {unit}</span>
+      </div>
+
+      <div className="h-64 w-full">
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={data} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+            <XAxis dataKey="label" tick={{ fontSize: 12 }} />
+            <YAxis tick={{ fontSize: 11 }} width={72} />
+            <Tooltip
+              formatter={(_val, _name, item) => {
+                const key = String(item.dataKey ?? '').replace('s_', 'raw_');
+                const raw = item.payload?.[key] ?? 'N/A';
+                return [`${raw} ${unit}`, String(item.name ?? '')];
+              }}
+            />
+            {items.length > 1 && <Legend />}
+            {items.map((item, idx) => (
+              <Line
+                key={item.series.corp_code + item.series.key + idx}
+                type="monotone"
+                dataKey={`s_${idx}`}
+                name={item.name}
+                stroke={COLORS[idx % COLORS.length]}
+                strokeWidth={2}
+                dot={{ r: 4 }}
+                // 결측 기간을 선으로 이어 왜곡하는 현상 방지
+                connectNulls={false}
+              />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 금액과 비율(%) 축 혼용을 피하고 connectNulls=false 및 원문 툴팁을 강제해 시각적 왜곡을 막는 차트 컴포넌트
+ */
