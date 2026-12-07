@@ -1,8 +1,8 @@
 # FinSight AI | 팀 개발 킥오프
 
-v7.0 · 2026-12-04 · 4인 / 5일 · React + FastAPI
+v7.1 · 2026-12-07 · 4인 / 5일 · React + FastAPI
 
-**설계·계약 패키지이며 실행 가능한 앱은 아니다.** v6의 7개 API를 유지하며 초기 목록 응답을 추가(46개), 전체 폴더 구조와 개인별 구현·테스트 순서를 정리했다. 압축을 저장소 루트에 풀면 아래 경로 그대로 사용할 수 있다.
+**설계·계약 패키지이며 실행 가능한 앱은 아니다.** v7.1은 v7의 7개 API/38개 wire 스키마/46개 응답을 그대로 유지하고, 내부 인터페이스 명세와 B의 Day1 데이터 검증 기록을 보강했다. 이미 개발 중인 저장소에서는 전체 ZIP을 덮어쓰지 말고 CHANGELOG의 변경 파일을 확인한 뒤 문서만 선별 병합한다. 공통 계약은 D와 합의 후 반영한다.
 
 ## 목표
 기업 탐색, 상세, 비교, AI Agent. Python이 수치를 계산하고 AI는 질문을 구조화하고 검증된 결과를 해석한다. 투자 추천 서비스가 아니다.
@@ -18,6 +18,7 @@ v7.0 · 2026-12-04 · 4인 / 5일 · React + FastAPI
 | 5 | [UI SPEC](docs/05_UI_SPEC.md) | A/D: 화면과 상태 |
 | 6 | [DEVELOPMENT PLAN](docs/06_DEVELOPMENT_PLAN.md) | 전원: 파일별 담당·순서·게이트 |
 | 7 | [TEST PLAN](docs/07_TEST_PLAN.md) | 전원: 시험·합격 기준 |
+| 8 | [INTERNAL INTERFACE SPEC](docs/08_INTERNAL_INTERFACE_SPEC.md) | B/C/D: 내부 함수·스키마·실제 전달 예시; A: wire 연결 |
 | — | [CHANGELOG](docs/CHANGELOG.md) | 수정 이력·검증·미해결 |
 
 ## 역할
@@ -38,15 +39,16 @@ React + TypeScript + Vite + React Router + Tailwind CSS + Recharts + fetch; Pyth
 4. Day1 FastAPI 뼈대/health와 React mock, Day2 검색·상세 API 및 모듈 테스트, Day3 나머지 API 연결, Day4 필수 기능 동결 및 E2E, Day5 결과 기록과 시연.
 
 ## 기준 파일
-- [API 계약서](docs/contracts/api_contract.json): wire 계약 원본 (API 계약 버전 4.1.0 (유효한 기존 wire 구조 유지, 검증 강화); 문서 버전 v7.0과 별개).
+- [API 계약서](docs/contracts/api_contract.json): wire 계약 원본 (API 계약 버전 4.1.0 (유효한 기존 wire 구조 유지, 검증 강화); 문서 버전 v7.1과 별개).
 - [TypeScript](docs/contracts/types.ts), [mock](docs/contracts/mock_examples.json), [46개 응답 시나리오](docs/contracts/response_scenarios.json), `docs/contracts/responses/`: 전체 응답 body와 HTTP 상태.
 - [수신 코드](docs/contracts/examples/response_client.ts): [검증기](docs/contracts/examples/validator.ts), [Mock fetch](docs/contracts/examples/mock_fetch.ts)와 함께 쓰는 참조 코드.
 - [내부 모델·Protocol](docs/contracts/examples/internal_contract.py), [의미 검증](docs/contracts/semantic_rules.py), [비정상 계약 시험](docs/contracts/validate_negative.py).
 - `docs/references/`: UI 참고 이미지 4장.
 
-API 불일치 시 D가 원인 확인 후 API 계약서·타입·fixture·명세를 같은 PR에서 갱신한다. 업무 규칙은 SRS/DATA, 내부 호출은 SDS, 화면 배치 및 UX는 UI, 전체 트리는 DIRECTORY STRUCTURE, 일정·경로·담당은 DEVELOPMENT PLAN, 합격 기준은 TEST PLAN에서 관리한다. 원본 CSV, 실제 앱, 실제 LLM 실행은 포함되지 않는다.
+API 불일치 시 D가 원인 확인 후 API 계약서·타입·fixture·명세를 같은 PR에서 갱신한다. 업무 규칙은 SRS/DATA, 내부 호출·스키마는 INTERNAL INTERFACE SPEC 및 참조 코드, 아키텍처·조립은 SDS, 화면 배치 및 UX는 UI, 전체 트리는 DIRECTORY STRUCTURE, 일정·경로·담당은 DEVELOPMENT PLAN, 합격 기준은 TEST PLAN에서 관리한다. 원본 CSV, 실제 앱, 실제 LLM 실행은 포함되지 않는다.
 
 ## Day1 합의 게이트
+- B/C/D: [08_INTERNAL_INTERFACE_SPEC.md](docs/08_INTERNAL_INTERFACE_SPEC.md)에서 공통 모델·Protocol과 예제를 확인하고 `python docs/contracts/examples/internal_flow_example.py`를 실행한다. 내부 AgentResponse 보완과 미정의 도구 반환형은 D가 승인·확정한다.
 - D: `api_contract.json`은 내부 저장소 파일명이다. FastAPI `/openapi.json` 자동 생성 URL 및 `/docs`는 변경하지 않는다. 계약 파일의 `openapi` 키도 표준 필드이므로 유지한다.
 - B/C: 원본 해시, 통화/금액 단위, 기수 정합성 및 결측 정책 검증. 미검증 금액은 원문 수치로 표시하고 경제적 규모 비교로 단정하지 않는다.
 - A/D: API mock/real 전환, 공통 모델, 요청 기본값 및 오류 의미를 합의하고 계약 검사를 통과한 뒤 개발한다.

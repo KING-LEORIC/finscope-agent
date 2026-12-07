@@ -1,6 +1,6 @@
 # SDS | 시스템·구현 설계
 
-v7.0 · 2026-12-04 · D 작성 / B·C 검토 / A 승인
+v7.1 · 2026-12-07 · D 작성 / B·C 검토 / A 승인
 
 ## 1. 시스템 아키텍처
 ```text
@@ -21,6 +21,7 @@ ReportGenerator / 질문 계획 → 공용 LLM 클라이언트 (C)
 B의 원본 처리와 C의 계산 규칙은 [02_DATA_SPEC.md](02_DATA_SPEC.md)에서 단일 관리한다. B는 AccountBundle과 Evidence를 생성하고 C는 상세/검색/비교 및 분석을 조립한다. D는 HTTP 경계에서 wire 스키마로 직렬화한다.
 
 ## 3. 내부 인터페이스 (D 정의, B/C 구현)
+함수별 입력·출력, 내부 객체 전체 필드 사전, 합성 전달 예시, 인수 기준은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)에 통합했다. Python 타입 원본은 internal_contract.py이며 wire는 API 계약서다.
 아래는 모듈 간 계약이다. API wire 타입은 `contracts/api_contract.json`이 기준이며 내부 계산 타입은 Decimal을 유지한다. `AccountBundle`은 CompanyRef, 내부 Value 27개 및 Evidence 목록; 내부 Value는 wire Value와 같되 value가 Decimal 또는 None이다. `QueryPlan`은 state, intent, search_request, corp_codes, period, needs_analysis, message를 갖는다. 구체적인 타입은 [내부 계약 참조 코드](contracts/examples/internal_contract.py)를 기준으로 구현한다. 모듈 간 계약에는 HTTP 객체를 전달하지 않는다.
 
 | 담당 | 파일 / 함수 | 반환 및 호출 규칙 |
@@ -158,7 +159,8 @@ const panels = agentPanels(agentResponse);
 ## 9. 구현 완료 조건
 단위 시험, 계약 시험 및 통합 시험은 [07_TEST_PLAN.md](07_TEST_PLAN.md), 파일 책임과 순서는 [06_DEVELOPMENT_PLAN.md](06_DEVELOPMENT_PLAN.md). 위 예시 코드는 실제 앱이 아니며 런타임 검증기 참조 코드의 이관, Ajv 설치 및 실제 dependency 구현이 필요하다.
 
-## 10. 내부 계약 상세 및 인수인계 (v6)
+## 10. 내부 계약 상세 및 인수인계
+v7.1 참조 코드에 SDS의 run 반환형인 내부 AgentResponse를 추가했다. 기존 wire 스키마와 함수 시그니처는 유지한다. execute 반환 컨테이너와 정확한 도메인/SDK 예외 타입은 D/C 확정 항목(08 §8)이다.
 [internal_contract.py](contracts/examples/internal_contract.py)는 실행 앱이 아닌 합의용 Python 3.11 타입 정의다. D가 Day1에 `core/internal_models.py`와 `core/protocols.py`로 분리한다. B/C/D는 동일 타입을 import한다. HTTP 모델은 `core/schemas.py`에서 따로 관리하며 내부 Decimal을 HTTP 경계에서 문자열로 변환한다. 내부 dataclass의 tuple은 JSON 배열로 변환하고 기본값이 적용된 요청은 TypedDict 정규형으로 전달한다. dataclass는 자체 업무 검증기가 아니므로 생성 서비스와 Pydantic 검증을 별도로 수행한다.
 
 | 구성 | 생성/보관 | 호출자 |

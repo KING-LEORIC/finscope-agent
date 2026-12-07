@@ -13,6 +13,7 @@ Currency = Literal['KRW','USD','CNY','JPY']
 FsDiv = Literal['CFS','OFS']
 Status = Literal['OK','MISSING_ACCOUNT','MISSING_AMOUNT','INVALID_AMOUNT','AMBIGUOUS_ACCOUNT','INVALID_DENOMINATOR','PERIOD_MISMATCH','UNAVAILABLE_PERIOD']
 Intent = Literal['SEARCH','DETAIL','COMPARE','ANALYZE','UNSUPPORTED']
+AgentStatus = Literal['OK','PARTIAL','NEED_CLARIFICATION','UNSUPPORTED']
 
 @dataclass(frozen=True)
 class CompanyRef:
@@ -182,6 +183,20 @@ class Context(TypedDict):
 class AgentRequest(TypedDict):
     question: str
     context: NotRequired[Context]
+
+@dataclass(frozen=True)
+class AgentResponse:
+    """v7.1 보완: SDS의 run 반환형. HTTP 경계 전 내부 Decimal 유지."""
+    intent: Intent
+    status: AgentStatus
+    message: str
+    search: SearchResult | None
+    detail: DetailResult | None
+    comparison: CompareResult | None
+    analysis: AnalysisResult | None
+    suggestions: tuple[str, ...]
+    context: Context
+    warnings: tuple[str, ...]
 
 class DataRepository(Protocol):
     def resolve(self, query: str) -> list[CompanyRef]: ...

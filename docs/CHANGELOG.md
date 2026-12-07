@@ -1,6 +1,40 @@
 # CHANGELOG | 설계 개편 이력 및 검증
 
-v7.0 · 2026-12-04 · A 책임 / 전원 검토
+v7.1 · 2026-12-07 · A 책임 / 전원 검토
+
+## v7.1 (2026-12-07) — 내부 연동 명세 보강
+
+기능 및 외부 API 변경 없음. 기존 v7 및 사용자 제공 최신 02_DATA_SPEC.md를 기준으로 한다. D가 계약을 소유하며 담당 변경은 하지 않았다.
+
+| 변경 경로 | 변경 사항 |
+|---|---|
+| README.md, 00_DIRECTORY_STRUCTURE.md | 08/참조 예제 안내, 기존 개발 저장소 선별 병합 |
+| 01_SRS.md, 05_UI_SPEC.md | 버전 갱신; SRS에 내부 명세 참조 추가, 요구/UI 유지 |
+| 02_DATA_SPEC.md | 사용자 Day1 CSV 검증 기록 반영, 문서 버전 갱신; 금액 단위 미검증 유지 |
+| 03_SDS.md, 04_API_SPEC.md | 내부 명세 참조, 내부 AgentResponse 보완 명시; wire 유지 |
+| 06_DEVELOPMENT_PLAN.md, 07_TEST_PLAN.md | 기존 순번·담당·시험 ID 유지, D의 문서/참조 예제 및 B/C/D 인수 기준 보강 |
+| 08_INTERNAL_INTERFACE_SPEC.md | 신규: 호출 방향, 입력·반환, 필드별 타입/필수/제약, 예제, 오류·인수 기준 |
+| contracts/examples/internal_contract.py | 기존 타입/Protocol 유지; AgentStatus 및 내부 AgentResponse 추가 (D 승인 필요) |
+| contracts/examples/internal_flow_example.py | 신규: 기존 합성 fixture의 내부 객체 전달 예제 및 검사 |
+| CHANGELOG.md | 변경 및 검증 기록 |
+
+### v7.1 검증 결과
+| 검사 | 결과 |
+|---|---|
+| validate_contract.py | PASS: 7 API, 38 wire 스키마, 81 근거, 1,794 정적 검사 |
+| validate_responses.py | PASS: 46 응답, 33 상태 조합, 2,516 정적 검사 |
+| validate_negative.py | PASS: 17 변이 거부 |
+| TypeScript strict / Node 참조 검사 | PASS: 124 Node 검사; Ajv 구조 검사는 미실행 |
+| 내부 전달 예제 | PASS: AccountBundle 27, DetailResult 45/15, SearchResult, CompareResult, AnalysisFacts, AgentResponse 8 사례 |
+| 사용자 제공 B 코드 별도 임시 환경 검증 | PASS: loader pytest 9개, 매핑 12개 및 detail/SCE 제외 확인 |
+| 원본 CSV | 사용자 실행 결과: SHA-256, 기본 통계, 502,819×22 로더 결과 확인; 이번 패키지 작업에서 원본 재실행은 하지 않음 |
+
+### 남은 합의 및 적용 주의
+- D: 내부 AgentResponse를 실제 구현과 대조해 승인하고 execute 반환 컨테이너 및 내부 예외 클래스 계약을 확정한다. 이는 wire 변경이 아니다.
+- B/C: 금액 단위는 미검증, Repository/FinanceService 실제 연결 및 삼성전자 회귀는 별도 시험. B가 이미 구현한 파일은 ZIP에 넣지 않았다.
+- 팀 최신 dev 체크아웃, 실제 FastAPI/React 앱, Ajv 런타임, LLM/성능/E2E는 이번 검증 대상이 아니다. 실제 구현을 완료했다고 간주하지 않는다.
+- 이미 개발 중인 저장소에는 변경 문서와 신규 예제를 선별 반영하고 공통 참조 파일은 D와 합의한다. 기존 코드·다른 팀원의 문서 변경을 덮어쓰지 않는다.
+
 
 ## 1. v5 개편 범위 (이전 이력)
 v4.1 ZIP(69개 파일, Markdown 13개)을 기준으로 한다. 기능 추가 없이 중복과 참조 흐름을 정리했다. 계약 파일과 참고 이미지의 내용은 보존한다.
