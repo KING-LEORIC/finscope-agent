@@ -1,5 +1,5 @@
-// 세션 메모리 기반 대화 이력, 질문 입력 및 근거 모달 상태 관리 목적
-import { useState } from 'react';
+// 세션 메모리 기반 대화 이력, 질문 입력, 비동기 상태 반영 및 근거 모달 관리 목적
+import { useEffect, useRef, useState } from 'react';
 // Agent 질의 API 호출 및 허용 패널 분기 헬퍼 참조 목적
 import { agentPanels, apiClient, findValue } from '../api/client';
 // 요청 취소·stale 방어 훅 사용 목적
@@ -54,31 +54,43 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [history, setHistory] = useState<ChatEntry[]>([]);
   const [context, setContext] = useState<Context>({ corp_codes: selectedCodes.slice(0, 5), last_intent: null });
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
+  // 비동기 응답 완료 시점과 현재 질문을 안전하게 매칭하기 위한 임시 참조
+  const pendingQuestionRef = useRef<string | null>(null);
 
   const agentApi = useApi<[AgentRequest], AgentResponse>((req, signal) => apiClient.agent(req, signal));
 
+  // useApi 상태가 success 또는 error로 확정될 때만 대화 이력과 문맥 갱신(클로저 stale 참조 방지)
+  useEffect(() => {
+    const asked = pendingQuestionRef.current;
+    if (!asked) return;
+
+    if (agentApi.state.kind === 'success') {
+      const res = agentApi.state.data;
+      setContext(res.context);
+      setHistory((prev) => [...prev, { id: Date.now(), question: asked, response: res }]);
+      pendingQuestionRef.current = null;
+    } else if (agentApi.state.kind === 'error') {
+      const message = agentApi.state.message;
+      setHistory((prev) => [...prev, { id: Date.now(), question: asked, error: message }]);
+      pendingQuestionRef.current = null;
+    }
+  }, [agentApi.state]);
+
   /**
-   * 질문 전송 중 중복 제출을 차단하고 성공 시 서버 반환 context로 대화 문맥 갱신
+   * 질문 전송 중 중복 제출을 차단하고 요청 시작
    */
-  const submitQuestion = async (rawQuestion: string) => {
+  const submitQuestion = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
     if (!trimmed || agentApi.state.kind === 'loading') return;
 
-    const entryId = Date.now();
+    pendingQuestionRef.current = trimmed;
     setQuestion('');
-
-    const res = await agentApi.execute({ question: trimmed, context });
-    if (res) {
-      setContext(res.context);
-      setHistory((prev) => [...prev, { id: entryId, question: trimmed, response: res }]);
-    } else if (agentApi.state.kind === 'error') {
-      setHistory((prev) => [...prev, { id: entryId, question: trimmed, error: agentApi.state.message }]);
-    }
+    void agentApi.execute({ question: trimmed, context });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    void submitQuestion(question);
+    submitQuestion(question);
   };
 
   return (
@@ -229,7 +241,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
                     <button
                       key={idx}
                       type="button"
-                      onClick={() => void submitQuestion(s)}
+                      onClick={() => submitQuestion(s)}
                       className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50"
                     >
                       {s}
