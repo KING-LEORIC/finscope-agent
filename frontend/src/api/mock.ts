@@ -39,9 +39,14 @@ export function createMockFetch(
   selected: Record<string, string> = {}
 ): typeof fetch {
   return async (input, init) => {
-    const request = new Request(typeof input === 'string' ? new URL(input, 'http://localhost') : input, init);
-    // 호출 측에서 이미 취소한 요청은 실제 fetch와 동일하게 AbortError로 중단
-    if (request.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    // jsdom(Vitest)과 Node undici 간 AbortSignal 인스턴스 불일치 방지를 위해 Request 생성 전 취소 여부 직접 확인
+    if (init?.signal?.aborted || (input instanceof Request && input.signal?.aborted)) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const requestInit: RequestInit | undefined = init
+      ? { method: init.method, headers: init.headers, body: init.body }
+      : undefined;
+    const request = new Request(typeof input === 'string' ? new URL(input, 'http://localhost') : input, requestInit);
 
     const url = new URL(request.url);
     const path = url.pathname;
