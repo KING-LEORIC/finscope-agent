@@ -25,7 +25,8 @@ test.describe('FinSight AI 핵심 E2E 시나리오', () => {
     const evidenceBtn = page.getByRole('button', { name: /근거 보기/ }).first();
     await evidenceBtn.click();
     await expect(page.getByRole('dialog')).toBeVisible();
-    await expect(page.getByText(/원문 금액:/)).toBeVisible();
+    // 파생 지표는 분자·분모 2개 이상의 근거를 반환하므로 첫 번째 항목 기준으로 가시성 확인
+    await expect(page.getByText(/원문 금액:/).first()).toBeVisible();
     await page.getByRole('button', { name: '근거 모달 닫기' }).click();
     await expect(page.getByRole('dialog')).toBeHidden();
 
