@@ -1,0 +1,693 @@
+{
+  "notice": "합성 계약 시험용. response_file은 contracts/ 기준의 완전한 HTTP JSON body. setup은 별도 장애 주입 조건. 실제 API 실행 결과 아님.",
+  "scenarios": [
+    {
+      "id": "health_200",
+      "method": "GET",
+      "path_template": "/health",
+      "path": "/health",
+      "request_body": null,
+      "http_status": 200,
+      "response_file": "responses/health_200.json",
+      "mock_key": "health",
+      "expected_ui": "준비 완료 및 기업 수"
+    },
+    {
+      "id": "search_200",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {
+        "currency": "KRW",
+        "trends": [
+          {
+            "key": "operating_income",
+            "direction": "decreasing"
+          }
+        ]
+      },
+      "http_status": 200,
+      "response_file": "responses/search_200.json",
+      "mock_key": "search_response",
+      "expected_ui": "기업 목록·평균·페이지"
+    },
+    {
+      "id": "search_initial_200",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {},
+      "http_status": 200,
+      "response_file": "responses/search_initial_200.json",
+      "mock_key": "search_initial_response",
+      "expected_ui": "최초 접속·무필터 기업 목록·평균·페이지"
+    },
+    {
+      "id": "detail_200",
+      "method": "GET",
+      "path_template": "/api/v1/companies/{corp_code}",
+      "path": "/api/v1/companies/00000001",
+      "request_body": null,
+      "http_status": 200,
+      "response_file": "responses/detail_200.json",
+      "mock_key": "detail_response",
+      "expected_ui": "재무 카드·표·차트"
+    },
+    {
+      "id": "evidence_200",
+      "method": "GET",
+      "path_template": "/api/v1/evidence/{evidence_id}",
+      "path": "/api/v1/evidence/mock-00000001-operating_income-current",
+      "request_body": null,
+      "http_status": 200,
+      "response_file": "responses/evidence_200.json",
+      "mock_key": "evidence_response",
+      "expected_ui": "근거 모달"
+    },
+    {
+      "id": "compare_200",
+      "method": "POST",
+      "path_template": "/api/v1/compare",
+      "path": "/api/v1/compare",
+      "request_body": {
+        "corp_codes": [
+          "00000001",
+          "00000002"
+        ],
+        "period": "current"
+      },
+      "http_status": 200,
+      "response_file": "responses/compare_200.json",
+      "mock_key": "compare_response",
+      "expected_ui": "비교표·차이·그래프"
+    },
+    {
+      "id": "analyze_200",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "00000001"
+        ],
+        "period": "current",
+        "question": "영업이익 추세 분석"
+      },
+      "http_status": 200,
+      "response_file": "responses/analyze_200.json",
+      "mock_key": "analysis_response",
+      "expected_ui": "규칙 기반 분석 배지·근거"
+    },
+    {
+      "id": "agent_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "최근 3기간 영업이익이 감소한 기업을 찾아줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_200.json",
+      "mock_key": "agent_response",
+      "expected_ui": "SEARCH 표·메시지"
+    },
+    {
+      "id": "search_empty_200",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {
+        "query": "없는기업",
+        "currency": "KRW",
+        "fs_div": null,
+        "period": "current",
+        "filters": [],
+        "trends": [
+          {
+            "key": "operating_income",
+            "direction": "decreasing"
+          }
+        ],
+        "sort": {
+          "key": "revenue",
+          "direction": "desc"
+        },
+        "page": 1,
+        "page_size": 20
+      },
+      "http_status": 200,
+      "response_file": "responses/search_empty_200.json",
+      "mock_key": "search_empty_response",
+      "expected_ui": "전체 0건, 평균 N/A, 빈 결과 안내"
+    },
+    {
+      "id": "search_page_overflow_200",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {
+        "query": "",
+        "currency": "KRW",
+        "fs_div": null,
+        "period": "current",
+        "filters": [],
+        "trends": [
+          {
+            "key": "operating_income",
+            "direction": "decreasing"
+          }
+        ],
+        "sort": {
+          "key": "revenue",
+          "direction": "desc"
+        },
+        "page": 2,
+        "page_size": 20
+      },
+      "http_status": 200,
+      "response_file": "responses/search_page_overflow_200.json",
+      "mock_key": "search_out_of_range_response",
+      "expected_ui": "전체 3건 유지, 현재 페이지 비어 있음, 1페이지 이동"
+    },
+    {
+      "id": "detail_missing_200",
+      "method": "GET",
+      "path_template": "/api/v1/companies/{corp_code}",
+      "path": "/api/v1/companies/00000003",
+      "request_body": null,
+      "http_status": 200,
+      "response_file": "responses/detail_missing_200.json",
+      "mock_key": "detail_missing_response",
+      "expected_ui": "결측 셀 N/A, 다른 값 유지"
+    },
+    {
+      "id": "analyze_llm_200",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "00000001"
+        ],
+        "period": "current",
+        "question": "영업이익 추세 분석"
+      },
+      "http_status": 200,
+      "response_file": "responses/analyze_llm_200.json",
+      "mock_key": "analysis_llm_response",
+      "expected_ui": "LLM 분석 표시 (합성)",
+      "setup": "LLM 성공을 mock으로 대체"
+    },
+    {
+      "id": "analyze_unavailable_200",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "00000001"
+        ],
+        "period": "current",
+        "question": "영업이익 추세 분석"
+      },
+      "http_status": 200,
+      "response_file": "responses/analyze_unavailable_200.json",
+      "mock_key": "analysis_unavailable_response",
+      "expected_ui": "분석 불가 안내, 기존 재무 화면 유지",
+      "setup": "분석 근거 부족 또는 생성 실패"
+    },
+    {
+      "id": "agent_detail_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "예시기업 1의 재무제표를 보여줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_detail_200.json",
+      "mock_key": "agent_detail_response",
+      "expected_ui": "상세 카드·표"
+    },
+    {
+      "id": "agent_compare_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "예시기업 1과 예시기업 2를 비교해줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_compare_200.json",
+      "mock_key": "agent_compare_response",
+      "expected_ui": "비교표·차이"
+    },
+    {
+      "id": "agent_analyze_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "예시기업 1의 영업이익 추세를 분석해줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_analyze_200.json",
+      "mock_key": "agent_analyze_response",
+      "expected_ui": "분석 및 상세"
+    },
+    {
+      "id": "agent_partial_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "예시기업 1의 재무제표를 조회하고 분석해줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_partial_200.json",
+      "mock_key": "agent_partial_response",
+      "expected_ui": "상세 유지·분석 불가 표시",
+      "setup": "분석 생성 실패를 주입"
+    },
+    {
+      "id": "agent_clarification_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "그 기업의 재무제표를 보여줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_clarification_200.json",
+      "mock_key": "agent_clarification_response",
+      "expected_ui": "재질문 메시지, 결과 없음"
+    },
+    {
+      "id": "agent_unsupported_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "최근 5년 추이를 보여줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_unsupported_200.json",
+      "mock_key": "agent_unsupported_response",
+      "expected_ui": "미지원 메시지, 결과 없음"
+    },
+    {
+      "id": "agent_search_analysis_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "영업이익이 3기간 감소한 기업을 찾고 첫 기업을 분석해줘"
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_search_analysis_200.json",
+      "mock_key": "agent_search_analysis_response",
+      "expected_ui": "검색 표와 실제 분석 대상 표시"
+    },
+    {
+      "id": "health_503",
+      "method": "GET",
+      "path_template": "/health",
+      "path": "/health",
+      "request_body": null,
+      "http_status": 503,
+      "response_file": "responses/health_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "health_500",
+      "method": "GET",
+      "path_template": "/health",
+      "path": "/health",
+      "request_body": null,
+      "http_status": 500,
+      "response_file": "responses/health_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "search_422",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {
+        "page": 0
+      },
+      "http_status": 422,
+      "response_file": "responses/search_422.json",
+      "mock_key": "error_search_422",
+      "expected_ui": "입력 수정 안내"
+    },
+    {
+      "id": "search_503",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {
+        "currency": "KRW",
+        "trends": [
+          {
+            "key": "operating_income",
+            "direction": "decreasing"
+          }
+        ]
+      },
+      "http_status": 503,
+      "response_file": "responses/search_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "search_500",
+      "method": "POST",
+      "path_template": "/api/v1/companies/search",
+      "path": "/api/v1/companies/search",
+      "request_body": {
+        "currency": "KRW",
+        "trends": [
+          {
+            "key": "operating_income",
+            "direction": "decreasing"
+          }
+        ]
+      },
+      "http_status": 500,
+      "response_file": "responses/search_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "detail_422",
+      "method": "GET",
+      "path_template": "/api/v1/companies/{corp_code}",
+      "path": "/api/v1/companies/123",
+      "request_body": null,
+      "http_status": 422,
+      "response_file": "responses/detail_422.json",
+      "mock_key": "error_detail_422",
+      "expected_ui": "입력 수정 안내"
+    },
+    {
+      "id": "detail_404",
+      "method": "GET",
+      "path_template": "/api/v1/companies/{corp_code}",
+      "path": "/api/v1/companies/99999999",
+      "request_body": null,
+      "http_status": 404,
+      "response_file": "responses/detail_404.json",
+      "mock_key": "error_404",
+      "expected_ui": "대상 없음 안내",
+      "setup": "존재하지 않는 대상 (합성 저장소 기준)"
+    },
+    {
+      "id": "detail_503",
+      "method": "GET",
+      "path_template": "/api/v1/companies/{corp_code}",
+      "path": "/api/v1/companies/00000001",
+      "request_body": null,
+      "http_status": 503,
+      "response_file": "responses/detail_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "detail_500",
+      "method": "GET",
+      "path_template": "/api/v1/companies/{corp_code}",
+      "path": "/api/v1/companies/00000001",
+      "request_body": null,
+      "http_status": 500,
+      "response_file": "responses/detail_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "evidence_422",
+      "method": "GET",
+      "path_template": "/api/v1/evidence/{evidence_id}",
+      "path": "/api/v1/evidence/bad!",
+      "request_body": null,
+      "http_status": 422,
+      "response_file": "responses/evidence_422.json",
+      "mock_key": "error_evidence_422",
+      "expected_ui": "입력 수정 안내"
+    },
+    {
+      "id": "evidence_404",
+      "method": "GET",
+      "path_template": "/api/v1/evidence/{evidence_id}",
+      "path": "/api/v1/evidence/missing-id",
+      "request_body": null,
+      "http_status": 404,
+      "response_file": "responses/evidence_404.json",
+      "mock_key": "error_evidence_404",
+      "expected_ui": "대상 없음 안내",
+      "setup": "존재하지 않는 대상 (합성 저장소 기준)"
+    },
+    {
+      "id": "evidence_503",
+      "method": "GET",
+      "path_template": "/api/v1/evidence/{evidence_id}",
+      "path": "/api/v1/evidence/mock-00000001-operating_income-current",
+      "request_body": null,
+      "http_status": 503,
+      "response_file": "responses/evidence_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "evidence_500",
+      "method": "GET",
+      "path_template": "/api/v1/evidence/{evidence_id}",
+      "path": "/api/v1/evidence/mock-00000001-operating_income-current",
+      "request_body": null,
+      "http_status": 500,
+      "response_file": "responses/evidence_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "compare_422",
+      "method": "POST",
+      "path_template": "/api/v1/compare",
+      "path": "/api/v1/compare",
+      "request_body": {
+        "corp_codes": [
+          "00000001"
+        ]
+      },
+      "http_status": 422,
+      "response_file": "responses/compare_422.json",
+      "mock_key": "error_compare_422",
+      "expected_ui": "입력 수정 안내"
+    },
+    {
+      "id": "compare_404",
+      "method": "POST",
+      "path_template": "/api/v1/compare",
+      "path": "/api/v1/compare",
+      "request_body": {
+        "corp_codes": [
+          "00000001",
+          "99999999"
+        ]
+      },
+      "http_status": 404,
+      "response_file": "responses/compare_404.json",
+      "mock_key": "error_404",
+      "expected_ui": "대상 없음 안내",
+      "setup": "존재하지 않는 대상 (합성 저장소 기준)"
+    },
+    {
+      "id": "compare_409",
+      "method": "POST",
+      "path_template": "/api/v1/compare",
+      "path": "/api/v1/compare",
+      "request_body": {
+        "corp_codes": [
+          "00000001",
+          "00000002"
+        ],
+        "period": "current"
+      },
+      "http_status": 409,
+      "response_file": "responses/compare_409.json",
+      "mock_key": "error_409",
+      "expected_ui": "비교 기준 수정 안내",
+      "setup": "두 기업의 FS 또는 통화를 다르게 설정한 별도 실패 fixture (기존 정상 mock과 별개)"
+    },
+    {
+      "id": "compare_503",
+      "method": "POST",
+      "path_template": "/api/v1/compare",
+      "path": "/api/v1/compare",
+      "request_body": {
+        "corp_codes": [
+          "00000001",
+          "00000002"
+        ],
+        "period": "current"
+      },
+      "http_status": 503,
+      "response_file": "responses/compare_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "compare_500",
+      "method": "POST",
+      "path_template": "/api/v1/compare",
+      "path": "/api/v1/compare",
+      "request_body": {
+        "corp_codes": [
+          "00000001",
+          "00000002"
+        ],
+        "period": "current"
+      },
+      "http_status": 500,
+      "response_file": "responses/compare_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "analyze_422",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": []
+      },
+      "http_status": 422,
+      "response_file": "responses/analyze_422.json",
+      "mock_key": "error_analyze_422",
+      "expected_ui": "입력 수정 안내"
+    },
+    {
+      "id": "analyze_404",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "99999999"
+        ]
+      },
+      "http_status": 404,
+      "response_file": "responses/analyze_404.json",
+      "mock_key": "error_404",
+      "expected_ui": "대상 없음 안내",
+      "setup": "존재하지 않는 대상 (합성 저장소 기준)"
+    },
+    {
+      "id": "analyze_409",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "00000001",
+          "00000002"
+        ],
+        "period": "current"
+      },
+      "http_status": 409,
+      "response_file": "responses/analyze_409.json",
+      "mock_key": "error_409",
+      "expected_ui": "비교 기준 수정 안내",
+      "setup": "두 기업의 FS 또는 통화를 다르게 설정한 별도 실패 fixture (기존 정상 mock과 별개)"
+    },
+    {
+      "id": "analyze_503",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "00000001"
+        ],
+        "period": "current",
+        "question": "영업이익 추세 분석"
+      },
+      "http_status": 503,
+      "response_file": "responses/analyze_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "analyze_500",
+      "method": "POST",
+      "path_template": "/api/v1/analyze",
+      "path": "/api/v1/analyze",
+      "request_body": {
+        "corp_codes": [
+          "00000001"
+        ],
+        "period": "current",
+        "question": "영업이익 추세 분석"
+      },
+      "http_status": 500,
+      "response_file": "responses/analyze_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "agent_422",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": ""
+      },
+      "http_status": 422,
+      "response_file": "responses/agent_422.json",
+      "mock_key": "error_agent_422",
+      "expected_ui": "입력 수정 안내"
+    },
+    {
+      "id": "agent_503",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "최근 3기간 영업이익이 감소한 기업을 찾아줘"
+      },
+      "http_status": 503,
+      "response_file": "responses/agent_503.json",
+      "mock_key": "error_503",
+      "expected_ui": "준비 실패 및 재시도",
+      "setup": "데이터 로드/검증 실패를 주입"
+    },
+    {
+      "id": "agent_500",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "최근 3기간 영업이익이 감소한 기업을 찾아줘"
+      },
+      "http_status": 500,
+      "response_file": "responses/agent_500.json",
+      "mock_key": "error_500",
+      "expected_ui": "서버 오류·request_id 표시",
+      "setup": "예기치 않은 내부 오류를 주입"
+    }
+  ]
+}
