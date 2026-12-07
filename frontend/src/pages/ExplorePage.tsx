@@ -1,9 +1,9 @@
-// 검색 조건 유지, 페이지 전환 및 근거 모달 상태 관리 목적
+// 검색 조건 유지, 페이지 전환, 터미널 프리뷰 및 근거 모달 상태 관리 목적
 import { useCallback, useEffect, useState } from 'react';
-// 비교 화면 및 AI Agent 이동 링크 제공 목적
-import { Link, useOutletContext } from 'react-router-dom';
-// 계약 검증 기반 검색 API 및 상태 판별 헬퍼 참조 목적
-import { apiClient, pageState } from '../api/client';
+// 비교 화면 이동, 상세 이동 및 현재 테마 수신 목적
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
+// 계약 검증 기반 검색 API, 값 추출, 차트 변환 및 상태 판별 헬퍼 참조 목적
+import { apiClient, chartPoints, findValue, pageState } from '../api/client';
 // 요청 취소·stale 응답 방어 훅 사용 목적
 import { useApi } from '../hooks/useApi';
 // 탐색 화면 조합 컴포넌트 참조 목적
@@ -12,11 +12,13 @@ import { FinanceTable } from '../components/FinanceTable';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { RequestState, type RequestViewKind } from '../components/RequestState';
 import type { DesignTheme } from '../components/Layout';
-// 평균 KPI 라벨·단위 매핑용 상수 참조 목적
-import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
+// 정밀 문자열 포맷터 참조 목적
+import { formatStatusReason, formatValue } from '../utils/formatters';
+// 계약 타입 참조 목적
+import type { Key, MetricKey, Period, SearchRequest, SearchResult, SearchRow, Sort } from '../api/types';
 
 /**
- * 시안 A/C(좌측 사이드 필터 2단)와 시안 B(상단 터미널 1단) 레이아웃을 실시간 전환해 비교할 수 있는 기업 탐색 페이지
+ * 시안 A(핀테크 2단 대시보드), 시안 B(다크 마스터-디테일 터미널), 시안 C(모던 3열 리서치 카드 보드)를 전환 제공하는 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -33,17 +35,247 @@ const METRIC_LABELS: Record<MetricKey, string> = {
   roe: 'ROE',
 };
 
+const QUICK_PROMPTS = [
+  '영업이익이 꾸준히 증가한 기업',
+  '부채비율이 100% 이하인 기업',
+  '영업이익률 10% 이상 기업',
+];
+
 /**
- * 초기 자동 조회, 상단 KPI 요약 카드, AI Agent 안내 배너 및 시안별 1단/2단 레이아웃 렌더링
+ * 시안 B 우측 패널에서 선택 기업의 3기간 매출·영업이익 미니 막대와 6대 지표를 즉시 보여주는 터미널 인스펙터
+ */
+function TerminalInspector({
+  row,
+  period,
+  onInspectEvidence,
+}: {
+  row: SearchRow;
+  period: Period;
+  onInspectEvidence: (title: string, ids: string[]) => void;
+}) {
+  const revSeries = row.series.find((s) => s.key === 'revenue');
+  const bars = revSeries ? chartPoints(revSeries) : [];
+  const maxY = Math.max(1, ...bars.map((b) => Math.abs(b.y ?? 0)));
+
+  const items: Array<{ key: Key; label: string }> = [
+    { key: 'revenue', label: '매출액' },
+    { key: 'operating_income', label: '영업이익' },
+    { key: 'operating_margin', label: '영업이익률' },
+    { key: 'net_margin', label: '순이익률' },
+    { key: 'debt_ratio', label: '부채비율' },
+    { key: 'roe', label: 'ROE' },
+  ];
+
+  return (
+    <aside className="fs-card sticky top-20 space-y-4 p-4">
+      <div className="flex items-start justify-between border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
+        <div>
+          <span className="rounded bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-400">
+            QUICK INSPECTOR
+          </span>
+          <h3 className="mt-1.5 text-base font-bold">{row.company.corp_name}</h3>
+          <p className="fs-muted text-xs">
+            {row.company.stock_code} · {row.company.fs_div} · {row.company.currency}
+          </p>
+        </div>
+        <Link
+          to={`/companies/${row.company.corp_code}`}
+          className="fs-btn-primary rounded-md px-2.5 py-1 text-xs font-semibold"
+        >
+          전체 상세 →
+        </Link>
+      </div>
+
+      {/* 3기간 매출 미니 막대 */}
+      <div className="space-y-2">
+        <p className="fs-muted text-[11px] font-semibold uppercase tracking-wider">3기간 매출 추이</p>
+        <div className="grid grid-cols-3 gap-2 pt-1">
+          {bars.map((b) => {
+            const pct = b.y !== null ? Math.max(12, Math.round((Math.abs(b.y) / maxY) * 100)) : 8;
+            return (
+              <div key={b.period} className="flex flex-col items-center gap-1">
+                <div className="fs-subtle flex h-20 w-full items-end rounded p-1">
+                  <div
+                    className="w-full rounded-sm transition-all"
+                    style={{
+                      height: `${pct}%`,
+                      backgroundColor: b.y !== null ? 'var(--fs-accent)' : 'var(--fs-border)',
+                    }}
+                  />
+                </div>
+                <span className="fs-muted text-[10px]">{b.label}</span>
+                <span className="fs-num font-mono text-[10px]">{b.original.value ?? 'N/A'}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 핵심 지표 리스트 */}
+      <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--fs-border)' }}>
+        {items.map((it) => {
+          const val = findValue(row.values, it.key, period);
+          return (
+            <div key={it.key} className="flex items-center justify-between text-xs">
+              <span className="fs-muted">{it.label}</span>
+              <div className="flex items-center gap-2">
+                <span className="fs-num font-mono font-semibold">{formatValue(val)}</span>
+                {val && val.evidence_ids.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onInspectEvidence(`${row.company.corp_name} · ${it.label}`, val.evidence_ids)}
+                    className="fs-accent-link text-[11px] hover:underline"
+                  >
+                    근거
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
+}
+
+/**
+ * 시안 C 전용 3열 리서치 카드 그리드 뷰
+ */
+function ResearchCardGrid({
+  rows,
+  period,
+  selectedCodes,
+  onToggleSelect,
+  onInspectEvidence,
+}: {
+  rows: SearchRow[];
+  period: Period;
+  selectedCodes: string[];
+  onToggleSelect: (corpCode: string) => void;
+  onInspectEvidence: (title: string, ids: string[]) => void;
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {rows.map((row) => {
+        const checked = selectedCodes.includes(row.company.corp_code);
+        const rev = findValue(row.values, 'revenue', period);
+        const opm = findValue(row.values, 'operating_margin', period);
+        const debt = findValue(row.values, 'debt_ratio', period);
+        const roe = findValue(row.values, 'roe', period);
+        const revSeries = row.series.find((s) => s.key === 'revenue');
+        const bars = revSeries ? chartPoints(revSeries) : [];
+        const maxY = Math.max(1, ...bars.map((b) => Math.abs(b.y ?? 0)));
+
+        return (
+          <article key={row.company.corp_code} className="fs-card flex flex-col justify-between p-5 transition-transform hover:-translate-y-0.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Link to={`/companies/${row.company.corp_code}`} className="text-base font-bold hover:underline">
+                    {row.company.corp_name}
+                  </Link>
+                  <span className="fs-muted text-xs">{row.company.stock_code}</span>
+                </div>
+                <span
+                  className="mt-1 inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                  style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+                >
+                  {row.company.fs_div} · {row.company.currency}
+                </span>
+              </div>
+
+              <label className="flex items-center gap-1.5 text-xs">
+                <input
+                  type="checkbox"
+                  aria-label={`${row.company.corp_name} 비교 선택`}
+                  checked={checked}
+                  disabled={!checked && selectedCodes.length >= 5}
+                  onChange={() => onToggleSelect(row.company.corp_code)}
+                  className="h-4 w-4 rounded accent-zinc-900"
+                />
+                <span className="fs-muted">비교</span>
+              </label>
+            </div>
+
+            {/* 대표 수치 타이포그래피 강조 */}
+            <div className="my-4 border-y py-3" style={{ borderColor: 'var(--fs-border)' }}>
+              <p className="fs-muted text-xs">매출액</p>
+              <p className="fs-num mt-0.5 font-mono text-xl font-extrabold tracking-tight">
+                {formatValue(rev)}
+              </p>
+              {formatStatusReason(rev) && (
+                <span className="text-[11px] text-amber-600">{formatStatusReason(rev)}</span>
+              )}
+
+              {/* 3기간 미니 바 */}
+              <div className="mt-3 flex items-end gap-1.5 h-8">
+                {bars.map((b) => {
+                  const h = b.y !== null ? Math.max(20, Math.round((Math.abs(b.y) / maxY) * 100)) : 12;
+                  return (
+                    <div
+                      key={b.period}
+                      title={`${b.label}: ${b.original.value ?? 'N/A'}`}
+                      className="flex-1 rounded-t-sm"
+                      style={{
+                        height: `${h}%`,
+                        backgroundColor: b.y !== null ? 'var(--fs-accent)' : 'var(--fs-border)',
+                        opacity: b.period === 'current' ? 1 : 0.45,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div>
+                <p className="fs-muted">영업이익률</p>
+                <p className="fs-num font-mono font-semibold">{formatValue(opm)}</p>
+              </div>
+              <div>
+                <p className="fs-muted">부채비율</p>
+                <p className="fs-num font-mono font-semibold">{formatValue(debt)}</p>
+              </div>
+              <div>
+                <p className="fs-muted">ROE</p>
+                <p className="fs-num font-mono font-semibold">{formatValue(roe)}</p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between pt-2">
+              {rev && rev.evidence_ids.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => onInspectEvidence(`${row.company.corp_name} · 매출액`, rev.evidence_ids)}
+                  className="fs-muted text-xs hover:underline"
+                >
+                  매출 근거 보기
+                </button>
+              ) : (
+                <span />
+              )}
+              <Link to={`/companies/${row.company.corp_code}`} className="fs-accent-link text-xs font-semibold hover:underline">
+                상세 리포트 →
+              </Link>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * 시안별 구조(대시보드 2단 / 터미널 마스터-디테일 / 리서치 카드 그리드)를 실시간 전환하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
-  // Layout Outlet context가 없는 단위 테스트 환경에서는 기본값 'a' 사용
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
   const theme: DesignTheme = outlet?.theme ?? 'a';
-  const useSidebarLayout = theme === 'a' || theme === 'c';
+  const navigate = useNavigate();
 
   const [lastRequest, setLastRequest] = useState<SearchRequest>({});
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
+  const [previewRow, setPreviewRow] = useState<SearchRow | null>(null);
 
   const { state, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
@@ -60,6 +292,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   useEffect(() => {
     runSearch({});
   }, [runSearch]);
+
+  // 시안 B 터미널 진입 시 첫 번째 행을 자동으로 프리뷰 대상에 고정
+  useEffect(() => {
+    if (state.kind === 'success' && state.data.rows.length > 0) {
+      setPreviewRow(state.data.rows[0]);
+    } else {
+      setPreviewRow(null);
+    }
+  }, [state]);
 
   const handleSortChange = (key: Sort['key']) => {
     const currentSort = state.kind === 'success' ? state.data.applied.sort : undefined;
@@ -89,7 +330,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 
   return (
     <section className="space-y-6">
-      {/* 상단 타이틀 및 선택 기업 비교 버튼 */}
+      {/* 상단 타이틀 + 선택 기업 비교 CTA */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight">기업 탐색</h1>
@@ -98,50 +339,103 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Link
-            to="/compare"
-            className="fs-btn-primary rounded-lg px-4 py-2 text-sm font-semibold shadow-xs"
-          >
-            선택 기업 비교 ({selectedCodes.length}/5)
-          </Link>
-        </div>
-      </div>
-
-      {/* 참고 이미지(01_explore.webp) 스타일의 AI 자연어 검색 유도 배너 */}
-      <div
-        className="fs-card flex flex-wrap items-center justify-between gap-4 p-4"
-        style={{ background: theme === 'a' ? 'linear-gradient(90deg, #eff6ff 0%, #f5f3ff 100%)' : undefined }}
-      >
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <span
-              className="rounded-md px-2 py-0.5 text-xs font-bold"
-              style={{ backgroundColor: 'var(--fs-accent-soft)', color: 'var(--fs-accent-text)' }}
-            >
-              AI 자연어 탐색
-            </span>
-            <span className="text-sm font-semibold">
-              “영업이익률 10% 이상이면서 최근 3기간 매출이 증가한 기업 찾아줘”
-            </span>
-          </div>
-          <p className="fs-muted text-xs">
-            복잡한 조건 조합이나 비교·요약 설명이 필요하다면 AI Agent에서 자연어로 바로 실행할 수 있습니다.
-          </p>
-        </div>
-        <Link
-          to="/agent"
-          className="fs-btn-primary rounded-lg px-4 py-2 text-xs font-semibold"
-        >
-          자연어로 물어보기 →
+        <Link to="/compare" className="fs-btn-primary rounded-lg px-4 py-2 text-sm font-semibold shadow-xs">
+          선택 기업 비교 ({selectedCodes.length}/5)
         </Link>
       </div>
 
-      {/* 시안 A/C는 좌측 사이드바 2단 배치, 시안 B는 상단 전체 폭 1단 배치 */}
-      <div className={useSidebarLayout ? 'grid grid-cols-1 gap-6 lg:grid-cols-[290px_1fr] lg:items-start' : 'space-y-6'}>
-        <div className={useSidebarLayout ? 'lg:sticky lg:top-20' : ''}>
+      {/* 시안 A: 참고 이미지(01_explore.webp) 스타일의 AI 자연어 검색 히어로 배너 */}
+      {theme === 'a' && (
+        <div
+          className="fs-card grid grid-cols-1 gap-4 p-5 lg:grid-cols-[1fr_260px]"
+          style={{ background: 'linear-gradient(120deg, #eff6ff 0%, #ffffff 55%, #f5f3ff 100%)' }}
+        >
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs font-bold text-white">AI 자연어 검색</span>
+              <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">Beta</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/agent')}
+                className="flex-1 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-left text-sm text-slate-500 shadow-xs hover:border-blue-400"
+              >
+                예) 최근 3기간 매출이 증가하고, 영업이익률이 10% 이상인 기업을 찾아줘...
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/agent')}
+                className="fs-btn-primary rounded-xl px-5 py-2.5 text-sm font-semibold"
+              >
+                Agent로 검색 →
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="fs-muted font-medium">추천 질문:</span>
+              {QUICK_PROMPTS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => navigate('/agent')}
+                  className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700 hover:border-blue-300 hover:text-blue-700"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="hidden rounded-xl border border-indigo-100 bg-white/80 p-3.5 text-xs lg:block">
+            <p className="font-bold text-slate-800">AI 검색으로 이런 게 가능해요</p>
+            <ul className="mt-2 space-y-1.5 text-slate-600">
+              <li>✓ 자연어로 재무 조건 즉시 필터링</li>
+              <li>✓ 조건 해석 결과와 표·차트 동시 확인</li>
+              <li>✓ DART 원문 근거 번호까지 교차 검증</li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* 시안 C: 모던 리서치 보드용 빠른 세그먼트 필터 바 */}
+      {theme === 'c' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => runSearch({})}
+            className="fs-btn-primary rounded-full px-4 py-1.5 text-xs font-semibold"
+          >
+            전체 기업
+          </button>
+          <button
+            type="button"
+            onClick={() => runSearch({ fs_div: 'CFS' })}
+            className="fs-input rounded-full px-4 py-1.5 text-xs font-medium hover:opacity-80"
+          >
+            연결 재무제표 (CFS)
+          </button>
+          <button
+            type="button"
+            onClick={() => runSearch({ fs_div: 'OFS' })}
+            className="fs-input rounded-full px-4 py-1.5 text-xs font-medium hover:opacity-80"
+          >
+            별도 재무제표 (OFS)
+          </button>
+          <button
+            type="button"
+            onClick={() => runSearch({ filters: [{ key: 'operating_margin', op: 'gte', value: '10' }] })}
+            className="fs-input rounded-full px-4 py-1.5 text-xs font-medium hover:opacity-80"
+          >
+            영업이익률 10% 이상
+          </button>
+        </div>
+      )}
+
+      {/* 시안 A: 좌측 사이드바 2단 / 시안 B, C: 상단 필터 */}
+      <div className={theme === 'a' ? 'grid grid-cols-1 gap-6 lg:grid-cols-[290px_1fr] lg:items-start' : 'space-y-6'}>
+        <div className={theme === 'a' ? 'lg:sticky lg:top-20' : ''}>
           <FilterPanel
-            variant={useSidebarLayout ? 'sidebar' : 'horizontal'}
+            variant={theme === 'a' ? 'sidebar' : 'horizontal'}
             disabled={state.kind === 'loading'}
             onSearch={(req) => runSearch(req)}
             onReset={() => runSearch({})}
@@ -185,15 +479,47 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   ))}
                 </div>
 
-                <FinanceTable
-                  rows={state.data.rows}
-                  period={state.data.applied.period}
-                  selectedCodes={selectedCodes}
-                  sort={state.data.applied.sort}
-                  onToggleSelect={onToggleSelect}
-                  onSortChange={handleSortChange}
-                  onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                />
+                {/* 시안 A: 스파크라인 테이블 / 시안 B: 마스터-디테일 분할 / 시안 C: 3열 카드 보드 */}
+                {theme === 'c' ? (
+                  <ResearchCardGrid
+                    rows={state.data.rows}
+                    period={state.data.applied.period}
+                    selectedCodes={selectedCodes}
+                    onToggleSelect={onToggleSelect}
+                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                  />
+                ) : theme === 'b' ? (
+                  <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_320px] xl:items-start">
+                    <FinanceTable
+                      rows={state.data.rows}
+                      period={state.data.applied.period}
+                      selectedCodes={selectedCodes}
+                      sort={state.data.applied.sort}
+                      activePreviewCode={previewRow?.company.corp_code}
+                      onToggleSelect={onToggleSelect}
+                      onSortChange={handleSortChange}
+                      onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                      onPreviewRow={(row) => setPreviewRow(row)}
+                    />
+                    {previewRow && (
+                      <TerminalInspector
+                        row={previewRow}
+                        period={state.data.applied.period}
+                        onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                      />
+                    )}
+                  </div>
+                ) : (
+                  <FinanceTable
+                    rows={state.data.rows}
+                    period={state.data.applied.period}
+                    selectedCodes={selectedCodes}
+                    sort={state.data.applied.sort}
+                    onToggleSelect={onToggleSelect}
+                    onSortChange={handleSortChange}
+                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                  />
+                )}
 
                 <div className="fs-card flex items-center justify-between px-4 py-2.5 text-sm">
                   <span className="fs-muted">
@@ -234,5 +560,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 단일 코드베이스 위에서 시안별 1단/2단 배치와 카드 토큰을 전환해 팀 내 디자인 비교를 지원하는 탐색 페이지
+ * 단일 데이터 흐름 위에서 대시보드(A)·터미널 인스펙터(B)·리서치 카드 보드(C)를 전환해 팀 내 UX 비교를 지원하는 탐색 페이지
  */
