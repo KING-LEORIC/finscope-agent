@@ -18,7 +18,7 @@ import { formatStatusReason, formatValue } from '../utils/formatters';
 import type { Key, MetricKey, Period, SearchRequest, SearchResult, SearchRow, Sort } from '../api/types';
 
 /**
- * 시안 A(핀테크 2단 대시보드), 시안 B(다크 마스터-디테일 터미널), 시안 C(모던 3열 리서치 카드 보드)를 전환 제공하는 탐색 페이지
+ * 시안 A(핀테크 2단), 시안 B(다크 터미널), 시안 C(카드 보드), 시안 D(스튜디오 워크스페이스)를 전환 제공하는 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -86,7 +86,6 @@ function TerminalInspector({
         </Link>
       </div>
 
-      {/* 3기간 매출 미니 막대 */}
       <div className="space-y-2">
         <p className="fs-muted text-[11px] font-semibold uppercase tracking-wider">3기간 매출 추이</p>
         <div className="grid grid-cols-3 gap-2 pt-1">
@@ -111,7 +110,6 @@ function TerminalInspector({
         </div>
       </div>
 
-      {/* 핵심 지표 리스트 */}
       <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--fs-border)' }}>
         {items.map((it) => {
           const val = findValue(row.values, it.key, period);
@@ -197,7 +195,6 @@ function ResearchCardGrid({
               </label>
             </div>
 
-            {/* 대표 수치 타이포그래피 강조 */}
             <div className="my-4 border-y py-3" style={{ borderColor: 'var(--fs-border)' }}>
               <p className="fs-muted text-xs">매출액</p>
               <p className="fs-num mt-0.5 font-mono text-xl font-extrabold tracking-tight">
@@ -207,8 +204,7 @@ function ResearchCardGrid({
                 <span className="text-[11px] text-amber-600">{formatStatusReason(rev)}</span>
               )}
 
-              {/* 3기간 미니 바 */}
-              <div className="mt-3 flex items-end gap-1.5 h-8">
+              <div className="mt-3 flex h-8 items-end gap-1.5">
                 {bars.map((b) => {
                   const h = b.y !== null ? Math.max(20, Math.round((Math.abs(b.y) / maxY) * 100)) : 12;
                   return (
@@ -266,7 +262,7 @@ function ResearchCardGrid({
 }
 
 /**
- * 시안별 구조(대시보드 2단 / 터미널 마스터-디테일 / 리서치 카드 그리드)를 실시간 전환하는 기업 탐색 페이지
+ * 4가지 시안(대시보드/터미널/카드보드/스튜디오)을 실시간 전환해 팀 내 비교를 지원하는 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -293,7 +289,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     runSearch({});
   }, [runSearch]);
 
-  // 시안 B 터미널 진입 시 첫 번째 행을 자동으로 프리뷰 대상에 고정
   useEffect(() => {
     if (state.kind === 'success' && state.data.rows.length > 0) {
       setPreviewRow(state.data.rows[0]);
@@ -330,10 +325,23 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 
   return (
     <section className="space-y-6">
-      {/* 상단 타이틀 + 선택 기업 비교 CTA */}
+      {/* 상단 타이틀 (시안 D는 스튜디오 영문 아이브로우 + 블루 포인트 제목 강조) */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">기업 탐색</h1>
+          {theme === 'd' && (
+            <p className="mb-1 text-[11px] font-semibold tracking-widest text-indigo-500">
+              — DART FINANCIALS, ORGANIZED
+            </p>
+          )}
+          <h1 className="text-2xl font-extrabold tracking-tight">
+            {theme === 'd' ? (
+              <>
+                기업 <span className="text-indigo-600">탐색</span> 워크스페이스
+              </>
+            ) : (
+              '기업 탐색'
+            )}
+          </h1>
           <p className="fs-muted mt-1 text-sm">
             2025 사업보고서 원천 재무제표를 조건과 자연어로 탐색하고 비교 대상을 선택하세요.
           </p>
@@ -344,7 +352,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </Link>
       </div>
 
-      {/* 시안 A: 참고 이미지(01_explore.webp) 스타일의 AI 자연어 검색 히어로 배너 */}
+      {/* 시안 A: 참고 이미지(01_explore.webp) 스타일 AI 자연어 검색 히어로 배너 */}
       {theme === 'a' && (
         <div
           className="fs-card grid grid-cols-1 gap-4 p-5 lg:grid-cols-[1fr_260px]"
@@ -431,7 +439,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </div>
       )}
 
-      {/* 시안 A: 좌측 사이드바 2단 / 시안 B, C: 상단 필터 */}
       <div className={theme === 'a' ? 'grid grid-cols-1 gap-6 lg:grid-cols-[290px_1fr] lg:items-start' : 'space-y-6'}>
         <div className={theme === 'a' ? 'lg:sticky lg:top-20' : ''}>
           <FilterPanel
@@ -457,29 +464,94 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           >
             {state.kind === 'success' && (
               <div className="space-y-4">
-                <div className="fs-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
-                  <span className="font-semibold">
-                    검색 결과 {state.data.total}건 (원천 {state.data.universe_count}개 · 결측 제외 {state.data.excluded_missing}건)
-                  </span>
-                  <span className="fs-muted text-xs">
-                    적용: {state.data.applied.currency} · {state.data.applied.fs_div ?? '전체 FS'} · {state.data.applied.period}
-                  </span>
-                </div>
+                {/* 시안 D 전용 그라데이션 프라이머리 KPI 카드 + 6대 비율 KPI */}
+                {theme === 'd' ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                      <div
+                        className="rounded-2xl p-5 text-white shadow-md"
+                        style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #2563eb 100%)' }}
+                      >
+                        <p className="text-xs font-medium text-indigo-100">검색 결과</p>
+                        <p className="fs-num mt-2 font-mono text-3xl font-extrabold">{state.data.total}건</p>
+                        <p className="mt-2 text-[11px] text-indigo-100/90">
+                          원천 {state.data.universe_count}개 · 결측 제외 {state.data.excluded_missing}건
+                        </p>
+                      </div>
 
-                {/* 전체 통과 집합 기준 6개 비율 평균 KPI */}
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-                  {state.data.averages.map((avg) => (
-                    <div key={avg.key} className="fs-card p-3.5">
-                      <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
-                      <p className="fs-num mt-1 font-mono text-base font-bold">
-                        {avg.value !== null ? `${avg.value}%` : 'N/A'}
-                      </p>
-                      <p className="fs-muted text-[11px]">유효 표본 {avg.count}건</p>
+                      {state.data.averages.slice(0, 3).map((avg, idx) => (
+                        <div key={avg.key} className="fs-card p-5">
+                          <div className="flex items-center justify-between">
+                            <p className="fs-muted text-xs font-medium">{METRIC_LABELS[avg.key]} 평균</p>
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                idx === 0 ? 'bg-emerald-500' : idx === 1 ? 'bg-amber-500' : 'bg-indigo-500'
+                              }`}
+                            />
+                          </div>
+                          <p className="fs-num mt-2 font-mono text-3xl font-extrabold">
+                            {avg.value !== null ? `${avg.value}%` : 'N/A'}
+                          </p>
+                          <p className="fs-muted mt-2 text-[11px]">유효 표본 {avg.count}건</p>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
 
-                {/* 시안 A: 스파크라인 테이블 / 시안 B: 마스터-디테일 분할 / 시안 C: 3열 카드 보드 */}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      {state.data.averages.slice(3).map((avg) => (
+                        <div key={avg.key} className="fs-card flex items-center justify-between px-4 py-3">
+                          <div>
+                            <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
+                            <p className="fs-muted text-[11px]">유효 표본 {avg.count}건</p>
+                          </div>
+                          <p className="fs-num font-mono text-lg font-bold">
+                            {avg.value !== null ? `${avg.value}%` : 'N/A'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="fs-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+                      <span className="font-semibold">
+                        검색 결과 {state.data.total}건 (원천 {state.data.universe_count}개 · 결측 제외 {state.data.excluded_missing}건)
+                      </span>
+                      <span className="fs-muted text-xs">
+                        적용: {state.data.applied.currency} · {state.data.applied.fs_div ?? '전체 FS'} · {state.data.applied.period}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+                      {state.data.averages.map((avg) => (
+                        <div key={avg.key} className="fs-card p-3.5">
+                          <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
+                          <p className="fs-num mt-1 font-mono text-base font-bold">
+                            {avg.value !== null ? `${avg.value}%` : 'N/A'}
+                          </p>
+                          <p className="fs-muted text-[11px]">유효 표본 {avg.count}건</p>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {/* 시안 D는 LIBRARY 헤더가 붙은 일체형 리스트 카드 */}
+                {theme === 'd' && (
+                  <div className="fs-card flex items-center justify-between px-5 py-3.5">
+                    <div>
+                      <p className="text-[10px] font-semibold tracking-widest text-slate-400">LIBRARY</p>
+                      <p className="text-sm font-bold">
+                        전체 기업 목록 <span className="fs-muted font-normal">({state.data.total})</span>
+                      </p>
+                    </div>
+                    <span className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
+                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                      LIVE DATASET
+                    </span>
+                  </div>
+                )}
+
                 {theme === 'c' ? (
                   <ResearchCardGrid
                     rows={state.data.rows}
@@ -560,5 +632,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 단일 데이터 흐름 위에서 대시보드(A)·터미널 인스펙터(B)·리서치 카드 보드(C)를 전환해 팀 내 UX 비교를 지원하는 탐색 페이지
+ * 4가지 상용 시안(핀테크 대시보드·터미널·카드 보드·스튜디오 워크스페이스)을 실시간 전환하는 탐색 페이지
  */
