@@ -39,15 +39,22 @@ def test_load_csv_preserves_original_rows():
         expected = list(csv.DictReader(f))
 
     assert list(df.columns) == RAW_COLUMNS + ["source_row_id"]
-    assert len(df) == len(expected) == 31
+    assert len(df) == len(expected) == 49
     assert df[RAW_COLUMNS].to_dict("records") == expected
-    assert df["source_row_id"].tolist() == list(range(1, 32))
+    assert df["source_row_id"].tolist() == list(range(1, len(expected) + 1))
     assert pd.api.types.is_integer_dtype(df["source_row_id"])
 
 
 def test_codes_and_amounts_remain_strings():
     df = load_csv(MINI_CSV)
-    assert set(df["corp_code"]) == {"00000001", "00000002", "00000003", "00000004"}
+    assert set(df["corp_code"]) == {
+        "00000001",
+        "00000002",
+        "00000003",
+        "00000004",
+        "00000005",
+        "00000006",
+    }
     assert {"000001", "0068Y0"} <= set(df["stock_code"])
     assert {"", "0", "-20.50", "not-a-number", "9007199254740993.25"} <= set(
         df["thstrm_amount"]
@@ -92,3 +99,23 @@ def test_sha256_file(tmp_path):
     assert sha256_file(path) == (
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     )
+
+
+@pytest.mark.parametrize("currency", ["KRW", "USD", "CNY", "JPY"])
+def test_supported_currency_preserves_raw_values(raw_df, currency):
+    df = load_csv(MINI_CSV)
+    actual = df[df["currency"].eq(currency)]
+    expected = raw_df[raw_df["currency"].eq(currency)]
+    assert not actual.empty
+    assert actual[RAW_COLUMNS].to_dict("records") == expected.to_dict("records")
+
+
+@pytest.mark.parametrize("currency", ["EUR", "krw", " ", "", " USD", "JPY "])
+def test_rejects_invalid_currency_even_when_company_is_consistent(
+    raw_df, tmp_path, currency
+):
+    path = tmp_path / "bad_currency.csv"
+    raw_df.loc[raw_df["corp_code"].eq("00000001"), "currency"] = currency
+    raw_df.to_csv(path, index=False, encoding="utf-8-sig")
+    with pytest.raises(ValueError, match="통화"):
+        load_csv(path)

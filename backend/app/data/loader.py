@@ -5,11 +5,32 @@ from pathlib import Path
 
 import pandas as pd
 
+RAW_COLUMNS = [
+    "rcept_no",
+    "reprt_code",
+    "bsns_year",
+    "corp_code",
+    "sj_div",
+    "sj_nm",
+    "account_id",
+    "account_nm",
+    "account_detail",
+    "thstrm_nm",
+    "thstrm_amount",
+    "frmtrm_nm",
+    "frmtrm_amount",
+    "bfefrmtrm_nm",
+    "bfefrmtrm_amount",
+    "ord",
+    "currency",
+    "corp_name",
+    "stock_code",
+    "used_fs_div",
+    "thstrm_add_amount",
+]
 
-RAW_COLUMNS = """rcept_no reprt_code bsns_year corp_code sj_div sj_nm
-account_id account_nm account_detail thstrm_nm thstrm_amount frmtrm_nm
-frmtrm_amount bfefrmtrm_nm bfefrmtrm_amount ord currency corp_name
-stock_code used_fs_div thstrm_add_amount""".split()
+
+SUPPORTED_CURRENCIES = frozenset({"KRW", "USD", "CNY", "JPY"})
 
 
 def sha256_file(path: str | Path) -> str:
@@ -34,6 +55,8 @@ def load_csv(path: str | Path) -> pd.DataFrame:
     group_columns = ["rcept_no", "used_fs_div", "currency"]
     if df[["corp_code", *group_columns]].eq("").any().any():
         raise ValueError("기업 식별 또는 공시·FS·통화 정보가 누락되었습니다.")
+    if not df["currency"].isin(SUPPORTED_CURRENCIES).all():
+        raise ValueError("지원하지 않는 통화 코드입니다. (KRW/USD/CNY/JPY)")
     if df.groupby("corp_code")[group_columns].nunique().ne(1).any().any():
         raise ValueError("기업별 공시번호·FS 구분·통화가 일치하지 않습니다.")
 
