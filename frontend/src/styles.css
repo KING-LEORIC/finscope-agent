@@ -53,6 +53,23 @@
   --fs-shadow: 0 1px 3px rgba(24, 24, 27, 0.04);
 }
 
+/* 시안 D: 리포트 스튜디오 워크스페이스 (딥 네이비 사이드바 + 인디고-블루 그라데이션) */
+[data-theme="d"] {
+  --fs-bg-page: #f7f9fc;
+  --fs-bg-card: #ffffff;
+  --fs-bg-subtle: #f8fafc;
+  --fs-bg-header: rgba(255, 255, 255, 0.95);
+  --fs-border: #e6ebf2;
+  --fs-text-main: #0f172a;
+  --fs-text-muted: #64748b;
+  --fs-accent: #4f46e5;
+  --fs-accent-hover: #4338ca;
+  --fs-accent-soft: #eef2ff;
+  --fs-accent-text: #4338ca;
+  --fs-radius: 0.875rem;
+  --fs-shadow: 0 2px 12px -2px rgba(15, 23, 42, 0.05);
+}
+
 @layer base {
   body {
     background-color: var(--fs-bg-page);
