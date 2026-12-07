@@ -1,24 +1,23 @@
 // 필터 입력 폼 로컬 상태 관리 목적
-// - useState : 사용자가 입력 중인 조건을 즉시 조합해 검색 요청으로 전달
 import { useState } from 'react';
 // 검색 요청 스키마 타입 참조 목적
-// - Currency, FsDiv, Period, SearchRequest, Sort : 계약과 일치하는 필터 값 제한
 import type { Currency, FsDiv, Period, SearchRequest, Sort } from '../api/types';
 
 /**
- * 기업명/코드, 통화, FS 구분, 기간, 핵심 지표 조건 및 정렬을 조합해 SearchRequest를 생성하는 필터 패널
+ * 상단 바(가로형)와 좌측 사이드바(세로형) 레이아웃을 모두 지원하는 반응형 재무 조건 필터 패널
  */
 
 type FilterPanelProps = {
   disabled?: boolean;
+  variant?: 'horizontal' | 'sidebar';
   onSearch: (req: SearchRequest) => void;
   onReset: () => void;
 };
 
 /**
- * 탐색 화면 상단 검색·필터·정렬 조건 입력 폼 렌더링
+ * 레이아웃 모드(sidebar/horizontal)에 맞춰 필터 입력 폼 렌더링
  */
-export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanelProps) {
+export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch, onReset }: FilterPanelProps) {
   const [query, setQuery] = useState('');
   const [currency, setCurrency] = useState<Currency>('KRW');
   const [fsDiv, setFsDiv] = useState<'ALL' | FsDiv>('ALL');
@@ -30,13 +29,14 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
   const [sortKey, setSortKey] = useState<Sort['key']>('revenue');
   const [sortDir, setSortDir] = useState<Sort['direction']>('desc');
 
+  const isSidebar = variant === 'sidebar';
+
   /**
    * 폼 제출 시 유효한 숫자 필터와 추세 조건만 추려 SearchRequest 조립
    */
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const filters: NonNullable<SearchRequest['filters']> = [];
-    // DecimalString 형식에 맞는 고정소수 문자열만 필터에 포함
     const decimalPattern = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 
     if (minOpMargin.trim() && decimalPattern.test(minOpMargin.trim())) {
@@ -68,7 +68,7 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
   };
 
   /**
-   * 모든 입력값을 기본 KRW/당기/매출 내림차순 상태로 되돌리고 초기 목록 재요청
+   * 모든 입력값을 기본 KRW/당기/매출 내림차순 상태로 복원하고 초기 목록 재요청
    */
   const handleReset = () => {
     setQuery('');
@@ -85,55 +85,61 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-4 rounded-lg border border-slate-200 bg-white p-4 shadow-xs"
-    >
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-        <label className="block text-xs font-medium text-slate-700">
-          기업명 또는 코드
+    <form onSubmit={handleSubmit} className="fs-card space-y-4 p-5">
+      {isSidebar && (
+        <div className="border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
+          <h2 className="text-sm font-bold">조건 필터</h2>
+          <p className="fs-muted mt-0.5 text-xs">여러 조건을 AND로 조합해 탐색합니다.</p>
+        </div>
+      )}
+
+      <div className={isSidebar ? 'space-y-3' : 'grid grid-cols-1 gap-3 md:grid-cols-4'}>
+        <label className="block text-xs font-medium">
+          <span className="fs-muted">기업명 또는 코드</span>
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="예: 삼성전자 또는 005930"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm focus:border-blue-500 focus:outline-none"
+            className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
           />
         </label>
 
-        <label className="block text-xs font-medium text-slate-700">
-          통화
-          <select
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value as Currency)}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          >
-            <option value="KRW">KRW</option>
-            <option value="USD">USD</option>
-            <option value="CNY">CNY</option>
-            <option value="JPY">JPY</option>
-          </select>
-        </label>
+        <div className={isSidebar ? 'grid grid-cols-2 gap-2' : 'contents'}>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">통화</span>
+            <select
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value as Currency)}
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="KRW">KRW</option>
+              <option value="USD">USD</option>
+              <option value="CNY">CNY</option>
+              <option value="JPY">JPY</option>
+            </select>
+          </label>
 
-        <label className="block text-xs font-medium text-slate-700">
-          재무제표 구분
-          <select
-            value={fsDiv}
-            onChange={(e) => setFsDiv(e.target.value as 'ALL' | FsDiv)}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          >
-            <option value="ALL">전체 (CFS+OFS)</option>
-            <option value="CFS">연결 (CFS)</option>
-            <option value="OFS">별도 (OFS)</option>
-          </select>
-        </label>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">재무제표 구분</span>
+            <select
+              value={fsDiv}
+              onChange={(e) => setFsDiv(e.target.value as 'ALL' | FsDiv)}
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="ALL">전체</option>
+              <option value="CFS">연결 (CFS)</option>
+              <option value="OFS">별도 (OFS)</option>
+            </select>
+          </label>
+        </div>
 
-        <label className="block text-xs font-medium text-slate-700">
-          조회 기간
+        <label className="block text-xs font-medium">
+          <span className="fs-muted">조회 기간</span>
           <select
             value={period}
             onChange={(e) => setPeriod(e.target.value as Period)}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
+            className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
           >
             <option value="current">당기</option>
             <option value="previous">전기</option>
@@ -142,63 +148,67 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
         </label>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-5">
-        <label className="block text-xs font-medium text-slate-700">
-          영업이익률 이상 (%)
-          <input
-            type="text"
-            inputMode="decimal"
-            value={minOpMargin}
-            onChange={(e) => setMinOpMargin(e.target.value)}
-            placeholder="예: 10"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          />
-        </label>
+      <div className={isSidebar ? 'space-y-3 pt-1' : 'grid grid-cols-1 gap-3 md:grid-cols-5'}>
+        <div className={isSidebar ? 'grid grid-cols-2 gap-2' : 'contents'}>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">영업이익률 ≥ (%)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={minOpMargin}
+              onChange={(e) => setMinOpMargin(e.target.value)}
+              placeholder="예: 10"
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
 
-        <label className="block text-xs font-medium text-slate-700">
-          부채비율 이하 (%)
-          <input
-            type="text"
-            inputMode="decimal"
-            value={maxDebtRatio}
-            onChange={(e) => setMaxDebtRatio(e.target.value)}
-            placeholder="예: 100"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          />
-        </label>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">부채비율 ≤ (%)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={maxDebtRatio}
+              onChange={(e) => setMaxDebtRatio(e.target.value)}
+              placeholder="예: 100"
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
+        </div>
 
-        <label className="block text-xs font-medium text-slate-700">
-          ROE 이상 (%)
-          <input
-            type="text"
-            inputMode="decimal"
-            value={minRoe}
-            onChange={(e) => setMinRoe(e.target.value)}
-            placeholder="예: 10"
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          />
-        </label>
+        <div className={isSidebar ? 'grid grid-cols-2 gap-2' : 'contents'}>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">ROE ≥ (%)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={minRoe}
+              onChange={(e) => setMinRoe(e.target.value)}
+              placeholder="예: 10"
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
 
-        <label className="block text-xs font-medium text-slate-700">
-          3기간 매출 추세
-          <select
-            value={revTrend}
-            onChange={(e) => setRevTrend(e.target.value as '' | 'increasing' | 'decreasing')}
-            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm"
-          >
-            <option value="">조건 없음</option>
-            <option value="increasing">3기간 연속 증가</option>
-            <option value="decreasing">3기간 연속 감소</option>
-          </select>
-        </label>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">3기간 매출 추세</span>
+            <select
+              value={revTrend}
+              onChange={(e) => setRevTrend(e.target.value as '' | 'increasing' | 'decreasing')}
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            >
+              <option value="">조건 없음</option>
+              <option value="increasing">연속 증가</option>
+              <option value="decreasing">연속 감소</option>
+            </select>
+          </label>
+        </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <label className="block text-xs font-medium text-slate-700">
-            정렬 기준
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">정렬 기준</span>
             <select
               value={sortKey}
               onChange={(e) => setSortKey(e.target.value as Sort['key'])}
-              className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              className="fs-input mt-1 w-full rounded-lg px-2 py-2 text-sm"
             >
               <option value="revenue">매출액</option>
               <option value="operating_income">영업이익</option>
@@ -208,12 +218,12 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
               <option value="corp_name">기업명</option>
             </select>
           </label>
-          <label className="block text-xs font-medium text-slate-700">
-            방향
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">방향</span>
             <select
               value={sortDir}
               onChange={(e) => setSortDir(e.target.value as Sort['direction'])}
-              className="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"
+              className="fs-input mt-1 w-full rounded-lg px-2 py-2 text-sm"
             >
               <option value="desc">내림차순</option>
               <option value="asc">오름차순</option>
@@ -222,19 +232,19 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
         </div>
       </div>
 
-      <div className="flex justify-end gap-2">
+      <div className={`flex gap-2 pt-2 ${isSidebar ? 'grid grid-cols-2' : 'justify-end'}`}>
         <button
           type="button"
           onClick={handleReset}
           disabled={disabled}
-          className="rounded-md border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          className="fs-input rounded-lg px-4 py-2 text-sm font-medium hover:opacity-80 disabled:opacity-50"
         >
           초기화
         </button>
         <button
           type="submit"
           disabled={disabled}
-          className="rounded-md bg-blue-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+          className="fs-btn-primary rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50"
         >
           조건 검색
         </button>
@@ -244,5 +254,5 @@ export function FilterPanel({ disabled = false, onSearch, onReset }: FilterPanel
 }
 
 /**
- * DecimalString 형식 검증과 page=1 리셋을 폼 계층에서 보장해 불필요한 422 오류와 페이지 꼬임을 방지하는 컴포넌트
+ * 시안에 따라 좌측 사이드바형과 상단 명령 바형을 prop 하나로 전환할 수 있도록 확장한 필터 패널
  */
