@@ -1,7 +1,6 @@
 // Vitest 통합 설정 타입 지원을 위해 vite 대신 vitest/config에서 import
 // - defineConfig : Vite 개발 서버와 Vitest 테스트 옵션을 단일 설정으로 결합하기 위함
-// - PluginOption : Vite 6과 Vitest 2 내부 Vite 5 간 Plugin 타입 정의 불일치 해소 목적
-import { defineConfig, type PluginOption } from 'vitest/config';
+import { defineConfig } from 'vitest/config';
 // React Fast Refresh 및 JSX 변환 플러그인 연결 목적
 // - react : 컴포넌트 수정 시 상태 유지 및 JSX 트랜스파일 처리
 import react from '@vitejs/plugin-react';
@@ -13,8 +12,8 @@ import tailwindcss from '@tailwindcss/vite';
  * 프론트엔드 개발 서버 프록시(/api, /health)와 Vitest jsdom 테스트 환경을 통합 구성하는 설정 파일
  */
 export default defineConfig({
-  // Vite 6 플러그인 반환 타입을 Vitest 2 설정 스키마에 맞춰 단언
-  plugins: [react(), tailwindcss()] as PluginOption[],
+  // Vite 6과 Vitest 2 내부 Vite 5 간 Plugin 타입 불일치 해소 목적
+  plugins: [react(), tailwindcss()] as never[],
   server: {
     // 설계 문서(5173) 포트 고정 및 충돌 시 임의 포트 변경 방지
     port: 5173,
