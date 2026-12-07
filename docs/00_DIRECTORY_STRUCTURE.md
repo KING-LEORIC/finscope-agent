@@ -1,6 +1,6 @@
 # FinSight AI | 프로젝트 디렉토리 구조 및 파일별 담당표
 
-v7.1 · React + FastAPI · 4인 / 5일
+v7.2 · React + FastAPI · 4인 / 5일
 
 첨부 예시의 형식(트리 + 파일별 담당 및 설명)을 적용했다. 예시의 PostgreSQL/RAG/정적 UI 구조를 가져오지 않고 v6의 React + FastAPI + Parquet 설계를 유지했다. **제공**은 설계 ZIP에 실제 포함된 파일, **구현**은 개발자가 작성할 예정 파일, **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. `*`는 동일 담당의 파일 묶음이다.
 
@@ -95,10 +95,12 @@ finsight/
 │   │   ├── api_contract.json  # [D · 제공] OpenAPI 3.1 형식 설계 계약
 │   │   ├── mock_examples.json  # [D · 제공] 전체 합성 응답·오류 예시
 │   │   ├── response_scenarios.json  # [D · 제공] 46개 응답 시험 시나리오
+│   │   ├── currency_examples.json  # [D · 제공] 외화 독립 합성 예제
+│   │   ├── validate_currency.py  # [D · 제공] 외화 계약 시험
 │   │   ├── semantic_rules.py  # [D · 제공] 공통 의미 검증 참조
 │   │   ├── types.ts  # [D · 제공] 프론트 wire 타입 원본
 │   │   ├── validate_contract.py  # [D · 제공] 정적 계약 검증
-│   │   ├── validate_negative.py  # [D · 제공] 17개 변이 검증
+│   │   ├── validate_negative.py  # [D · 제공] 32개 변이 검증
 │   │   ├── validate_responses.py  # [D · 제공] 응답 계약 검증
 │   │   ├── examples/
 │   │   │   ├── internal_contract.py  # [D · 제공] 내부 모델/Protocol 참조
@@ -106,6 +108,7 @@ finsight/
 │   │   │   ├── mock_fetch.ts  # [A · 제공] HTTP mock·ID 조회
 │   │   │   ├── response_client.ts  # [A · 제공] 수신/매핑 참조 코드
 │   │   │   ├── test_examples.cjs  # [A · 제공] Node 참조 코드 회귀
+│   │   │   ├── currency_format.ts  # [A · 제공] 정밀 표시·필터 변환 참조
 │   │   │   └── validator.ts  # [A · 제공] 구조 검증 어댑터·의미 규칙
 │   │   └── responses/
 │   │       └── *.json  # [D · 제공] 전체 HTTP 응답 본문 46개
@@ -172,3 +175,5 @@ finsight/
 
 ## 3. Git 충돌 방지
 각 파일의 단일 소유자가 변경한다. 다른 담당의 파일은 직접 수정하지 말고 소유자에게 요청한다. Day1 공통 계약 먼저 병합, 변경 시 D가 계약·타입·fixture를 같은 PR에서 갱신하고 A/B/C 확인. CSV·Parquet·키는 커밋하지 않는다.
+
+v7.2 ZIP은 B의 `backend/app/data/loader.py`, `backend/tests/test_loader.py`, `backend/tests/fixtures/mini.csv` 수정본을 포함한다. 그 외 실제 앱 파일은 포함하지 않는다. 현재 저장소에서 변경본만 선별 반영한다.

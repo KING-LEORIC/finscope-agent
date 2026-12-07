@@ -1,6 +1,42 @@
 # CHANGELOG | 설계 개편 이력 및 검증
 
-v7.1 · 2026-12-07 · A 책임 / 전원 검토
+v7.2 · 2026-12-07 · A 책임 / 전원 검토
+
+## v7.2 (2026-12-07) — 통화·금액 단위 및 예외 처리 보강
+
+기준: 팀원이 수정한 `validate_negative.py`(139행, UTF-8 명시)가 포함된 최신 사용자 제공 v7.1 ZIP. 사용자가 앞서 받은 B의 loader/test/mini 파일을 기준으로 B 코드 수정본 3개를 추가했다. Parquet, 기존 내부 Protocol/타입, HTTP 경로 및 38개 스키마 정의, 기존 46개 HTTP 시나리오와 81개 원본 mock Evidence는 유지한다. API 계약 JSON의 일부 응답 **예시**만 경고 정책에 맞춰 갱신했다(스키마 구조 동일).
+
+| 변경 범위 | 내용 |
+|---|---|
+| README 및 00~08 문서 | 기본 통화 단위 ×1 표본 기반 정책, 역할, 표시/필터 변환, 경고 및 예외 시험 기준 |
+| backend/app/data/loader.py | 기존 문자열 로드 유지, KRW/USD/CNY/JPY 정확 일치 allowlist |
+| backend/tests/test_loader.py, fixtures/mini.csv | 기존 9개 시험 유지, 10개 추가; 기존 31행을 유지하고 CNY/JPY 18행 추가(49행, 6기업) |
+| contracts/semantic_rules.py, examples/validator.ts | 검색의 모든 기간 통화 검사 및 단위 경고 전파 검사 |
+| contracts/validate_negative.py | 팀원 포매팅/UTF-8 및 기존 17개 시험 유지, 통화 및 경고 관련 15개 추가 |
+| contracts/api_contract.json, mock_examples.json, responses/ | 유효 분석 및 데이터 패널을 가진 Agent의 단위 경고 예시 동기화; 외부 스키마·타입 불변 |
+| contracts/currency_examples.json, validate_currency.py | 신규: USD/CNY/JPY 독립 합성 검색·상세·근거 및 USD 비교 시험 |
+| contracts/examples/currency_format.ts, test_examples.cjs | 정밀 문자열 표시/필터 변환 참조 및 회귀(실제 프론트 코드 미변경) |
+
+### v7.2 실행 검증
+
+| 시험 | 결과 |
+|---|---|
+| 실제 원본 CSV SHA-256 및 수정 로더 | PASS: 기존 해시 일치, 502,819×22, 2,791기업·4통화 분포 일치 |
+| 금액 단위 표본 | 4통화 5개 기업의 매출액 대조 일치. DATA SPEC 11절에 행 ID와 출처 기록. 전수 단위 검증 아님 |
+| B 로더 pytest | PASS: 19개 |
+| validate_contract.py | PASS: 7 API, 38 스키마, 81 근거, 1,794회 정적 검사 |
+| validate_responses.py | PASS: 46 응답, 33 상태 조합, 2,516회 정적 검사 |
+| validate_negative.py | PASS: 32개(구조 16 + 의미 16) |
+| validate_currency.py | PASS: 3개 독립 통화 사례, 각 3개 상세·81개 근거 및 USD 동일 통화 비교 |
+| internal_flow_example.py | PASS: 합성 내부 전달 8개 사례 |
+| TypeScript strict / Node | PASS: Node 164회 참조 검사. Ajv 구조 검증 미실행 |
+
+### 적용 및 한계
+
+- 전체 저장소를 덮어쓰지 않는다. 변경분 ZIP은 v7.1 대비 변경된 문서/계약 및 B 수정본만 포함한다. 현재 dev의 파일과 비교하고 팀원의 별도 수정은 병합한다. 원본 CSV, 다른 담당자의 앱, DB/Parquet 생성물은 포함하지 않는다.
+- B의 금액은 ×1. 공시 단위 배율은 표본 대조에만 쓰며 CSV에 다시 곱하지 않는다. 전체 계정/기업 스케일 검증이 아니므로 UNIT_SCALE_UNVERIFIED를 유지하며 기본 통화 단위 적용을 가정으로 표시한다. 알려진 스케일 불일치는 ETL 실패 처리; CSV만으로 스케일을 자동 판별할 수 없다.
+- 실제 최신 dev 코드, ETL/Repository, C/D 서비스, 실제 FastAPI·React·Ajv, LLM/성능/E2E는 미검증. 외화 합성 예제는 기존 고정 mock 경로의 검색 구현을 대신하지 않는다. 실제 앱에 참조 규칙을 이관하고 시험해야 한다.
+- v7.1에서 D가 확정해야 했던 도구 결과/예외 타입은 그대로 미확정이다. 기존 팀 담당 및 5일 순서는 유지한다.
 
 ## v7.1 (2026-12-07) — 내부 연동 명세 보강
 

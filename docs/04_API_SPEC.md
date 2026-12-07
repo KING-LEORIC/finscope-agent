@@ -1,10 +1,10 @@
 # API SPEC | 요청·응답 통합 명세
 
-v7.1 · 2026-12-07 · D 계약 / B·C 생성 로직 / A 화면 연결
+v7.2 · 2026-12-07 · D 계약 / B·C 생성 로직 / A 화면 연결
 
 **사용 방법:** 필요한 API 하나를 선택한다. 요청 → 내부 처리 → 응답 예시 → 전체 필드 → 예외·시험 순서로 읽는다. 중첩 객체는 같은 문서의 공통 모델 링크로 이동한다. 큰 JSON 예시는 발췌이며 실제 구현에는 전체 fixture를 사용한다.
 
-백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 계약은 v7과 동일하다.
+백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로·필드·타입·필수 여부는 v7과 동일하다. v7.2는 금액 단위 가정 경고와 통화 일관성 의미 검증을 강화한다.
 
 ## 빠른 찾기
 | Method | Path | 요청 | 응답 | HTTP 오류 |
@@ -30,7 +30,7 @@ v7.1 · 2026-12-07 · D 계약 / B·C 생성 로직 / A 화면 연결
 
 - Base URL: 개발 `http://localhost:8000`; `/health` 외 모든 업무 경로는 `/api/v1`. 요청/응답 `application/json`(UTF-8), GET은 body 없음, POST는 JSON 객체 body 필수. 성공 200은 응답 객체 자체이며 `data` 래퍼 없음. 인증 없음(로컬 MVP). 오류는 공통 envelope.
 - 요청 객체의 정의되지 않은 키 금지, 타입 강제 변환 금지(정수는 JSON 정수, 금액/필터는 문자열). DecimalString 정규식 `^-?(0|[1-9][0-9]*)(\.[0-9]+)?(?![\s\S])`, 최대 128자. 쉼표, 지수, NaN, Infinity 금지. 결과 수치와 null은 구분. 비율 10%는 `"10"` 또는 `"10.00"`.
-- 기업코드 8자리 숫자 문자열, 종목코드 6자리 영숫자 문자열, 공시번호 14자리 숫자 문자열. 통화 KRW/USD/CNY/JPY, FS CFS/OFS, 기간 current/previous/two_back. 결산일 추정 금지. 금액 스케일 미검증 및 비교 결산기간 미검증은 warnings에 표시. 종목코드는 대문자 영숫자만 허용한다.
+- 기업코드 8자리 숫자 문자열, 종목코드 6자리 영숫자 문자열, 공시번호 14자리 숫자 문자열. 통화 KRW/USD/CNY/JPY, FS CFS/OFS, 기간 current/previous/two_back. 결산일 추정 금지. 금액은 기본 통화 단위 ×1 가정이며 표본 검증 한계 및 비교 결산기간 미검증은 warnings에 표시. 종목코드는 대문자 영숫자만 허용한다.
 - 모델의 정확한 필드·enum·필수 여부·배열 개수는 API 계약서 기준. 검색 요청은 기본값이 적용된 전체 조건을 응답 applied로 반환한다. nullable은 명시된 필드만 허용. 모든 응답 필드는 필수이며 배열은 허용되는 경우에만 `[]`를 반환한다(고정 개수 배열은 결측 슬롯도 유지).
 
 ## 1. 서버 준비 상태
@@ -550,7 +550,7 @@ C: test_comparison.py / D: test_api.py, test_contract.py / A: pages.test.tsx
       ]
     }
   ],
-  "warnings": ["MOCK_DATA"],
+  "warnings": ["MOCK_DATA", "UNIT_SCALE_UNVERIFIED"],
   "corp_codes": ["00000001"],
   "period": "current"
 }
@@ -637,7 +637,7 @@ C: test_generator.py, test_live_llm.py / D: test_api.py, test_contract.py / A: p
   "analysis": null,
   "suggestions": ["예시기업 1을 분석해줘"],
   "context": {"corp_codes": [], "last_intent": "SEARCH"},
-  "warnings": ["MOCK_DATA"]
+  "warnings": ["MOCK_DATA", "UNIT_SCALE_UNVERIFIED"]
 }
 ```
 
@@ -730,7 +730,7 @@ D: test_router.py, test_agent.py, test_api.py, test_contract.py / A: pages.test.
 | `period` | `Period` | — | 기간 슬롯; 키+기간으로 선택 |
 | `period_label` | `string / null` | — | 원본 기수 라벨; null이면 슬롯 이름 사용 |
 | `value` | `DecimalString / null` | — | 서버 계산 금액/비율 문자열; null이면 N/A |
-| `unit` | `KRW / USD / CNY / JPY / %` | — | 통화 또는 %; 스케일 추정 금지 |
+| `unit` | `KRW / USD / CNY / JPY / %` | — | 통화 기본 단위(×1 가정) 또는 %; 환율 변환 금지 |
 | `status` | `Status` | — | 유효/결측/실패 상태; null 사유 |
 | `evidence_ids` | `EvidenceId[]` | 중복 금지 | 근거 버튼에 사용할 모든 ID |
 | `warnings` | `Warning[]` | 중복 금지 | 해당 값의 경고; 셀 또는 툴팁 |
@@ -874,6 +874,14 @@ request_id는 서버에서 발급하고 로그와 연결한다. details는 항�
 ## v6 검증 요약 및 개발자 체크
 - `api_contract.json`: OpenAPI 3.1 형식의 저장소 내부 API 계약서(버전 4.1.0). FastAPI `/openapi.json`은 자동 생성 URL 그대로 유지. 7개 경로·38개 모델·기존 45개 응답 body 보존. 정상 요청/응답 필드 형태는 변경하지 않았지만 종전 잘못된 데이터의 허용 범위는 좁아졌다.
 - 구조 제약: 문자열 끝 개행 금지, 추세 키별 최대 1개, 상세 계정/기간 조합 각 1개, 시리즈 기간 및 키 커버리지, 검색 평균/값/시리즈 키, Agent 상태별 패널, unavailable의 빈 sections.
-- 의미 제약: [semantic_rules.py](contracts/semantic_rules.py), [validator.ts](contracts/examples/validator.ts). 원본 근거 존재/공식/반올림 전 수치는 서버에서 검증. 프론트는 구조 및 응답 내부 의미를 확인하되 서버 수치를 재계산하지 않는다. 금액 단위 미검증 시 원문 수치 기준 경고 필수.
+- 의미 제약: [semantic_rules.py](contracts/semantic_rules.py), [validator.ts](contracts/examples/validator.ts). 원본 근거 존재/공식/반올림 전 수치는 서버에서 검증. 프론트는 구조 및 응답 내부 의미를 확인하되 서버 수치를 재계산하지 않는다. 단위 정책은 DATA SPEC 11절에 따른다. 기본 통화 단위 ×1을 적용하되 전수 미검증 경고는 필수이며 모든 검색 차트 기간의 금액 통화는 해당 기업 통화와 일치해야 한다.
 - 구조 검증 후 Pydantic model_validator/field_validator를 적용한다. JSON Schema lookahead는 Python `re.fullmatch`로 구현 후 자동 생성 명세에 동등한 제약을 표시한다. OpenAPI 표현 차이와 Pydantic custom validator의 차이는 유효·비유효 fixture 실행 결과로 비교한다. 
-- [역검증 스크립트](contracts/validate_negative.py)의 17개 사례를 `test_api.py`와 `client.test.ts`에도 반영한다. 요청의 대상 코드/순서/기간과 응답 일치도 검증한다. 응답 위반은 500 및 request_id, 프론트에서는 ContractError로 처리한다.
+- [역검증 스크립트](contracts/validate_negative.py)의 32개 사례를 `test_api.py`와 `client.test.ts`에도 반영한다. 요청의 대상 코드/순서/기간과 응답 일치도 검증한다. 응답 위반은 500 및 request_id, 프론트에서는 ContractError로 처리한다.
+
+## v7.2 통화·금액 연동 규칙
+
+- 통화는 KRW/USD/CNY/JPY 정확 일치만 허용(그 외 422). 최초 검색 `{}`은 KRW, 외화는 `{"currency":"USD"}` 등으로 명시한다. 통화 변경 시 기존 금액 필터 및 기업 비교 선택을 초기화하거나 명시적으로 재입력한다. 혼합 통화 비교는 409, Agent는 NEED_CLARIFICATION.
+- API 금액은 기본 통화 단위 문자열(×1), 원화 100억 원 이상은 `{"currency":"KRW","filters":[{"key":"revenue","op":"gte","value":"10000000000"}]}`. 외화도 선택 통화로 동일한 표시 배율을 적용할 수 있으나 환율 환산은 하지 않는다. 비율 필터는 기존 % 기준이며 단위 배율을 적용하지 않는다.
+- `UNIT_SCALE_UNVERIFIED`는 현재 원본의 표본 기반 단위 가정 한계를 나타낸다. 검색(빈 결과 포함), 상세, 비교, 유효 분석 및 해당 Agent 패널의 상위 응답에 반드시 포함한다. unavailable 단독·재질문·미지원은 예외. Evidence·Health는 기존 구조상 warnings가 없어 추가하지 않는다. 프론트는 근거 모달에도 공통 단위 가정 안내를 적용한다.
+- 기존 46개 HTTP 시나리오 외의 [외화 독립 합성 예제](contracts/currency_examples.json)는 USD/CNY/JPY 검색·상세, USD 동일 통화 비교 및 각각의 근거를 포함한다. 실제 외화 회사 및 실제 검색 엔진의 결과는 아니다. [외화 검사](contracts/validate_currency.py)와 기존 [부정 검사](contracts/validate_negative.py)를 실행한다.
+

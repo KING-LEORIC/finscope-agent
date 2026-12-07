@@ -1,6 +1,6 @@
 # SDS | 시스템·구현 설계
 
-v7.1 · 2026-12-07 · D 작성 / B·C 검토 / A 승인
+v7.2 · 2026-12-07 · D 작성 / B·C 검토 / A 승인
 
 ## 1. 시스템 아키텍처
 ```text
@@ -172,7 +172,7 @@ v7.1 참조 코드에 SDS의 run 반환형인 내부 AgentResponse를 추가했�
 | LLMClient | C의 SDK 어댑터 `complete_json(messages, schema, deadline)`; timeout/invalid output은 내부 예외 | C/D |
 | AgentService | D의 `AgentService(repository, finance, generator, planner)`; 요청별 독립 실행 문맥 | FastAPI route |
 
-`main.py` lifespan에서 repository→index→finance→generator→agent 순서로 조립하고 `app.state`에 보관한다. `api/deps.py`는 해당 객체를 반환하며 테스트에서는 dependency override로 fake를 주입한다. 준비 실패 시 도메인 DATA_NOT_READY. 내부 서비스에서 HTTPException을 발생시키지 않는다. 성공 모델은 Pydantic response_model로, 오류는 공통 오류 handler로 반환한다. C의 LLMClient 예외는 timeout/invalid output/provider failure를 구분하고 D/C가 fallback으로 변환한다. `deadline`은 `time.monotonic()+45`의 절대값이며 재시도 1회 예산은 요청 단위에서 공유한다. 금액 정밀도와 의미 검증은 DATA SPEC 및 API SPEC에 따른다. D는 내부 Value·Average·Difference를 HTTP 모델로 변환할 때 금액은 format(decimal, "f"), 비율/pp는 localcontext(prec=50)에서 0.01 ROUND_HALF_UP으로 직렬화한다. 음의 0은 0으로 정규화하며 비율의 2자리 형식을 유지한다.
+`main.py` lifespan에서 repository→index→finance→generator→agent 순서로 조립하고 `app.state`에 보관한다. `api/deps.py`는 해당 객체를 반환하며 테스트에서는 dependency override로 fake를 주입한다. 준비 실패 시 도메인 DATA_NOT_READY. 내부 서비스에서 HTTPException을 발생시키지 않는다. 성공 모델은 Pydantic response_model로, 오류는 공통 오류 handler로 반환한다. C의 LLMClient 예외는 timeout/invalid output/provider failure를 구분하고 D/C가 fallback으로 변환한다. `deadline`은 `time.monotonic()+45`의 절대값이며 재시도 1회 예산은 요청 단위에서 공유한다. 금액 정밀도와 의미 검증은 DATA SPEC 및 API SPEC에 따른다. B의 반환 배율은 ×1이며 C/D는 동일 통화 기본 단위 가정을 유지한다. D는 단위 가정 경고를 상위 응답까지 전파하고 A는 표시/입력 스케일만 변환한다. 실제 저장 방식 Parquet 및 공통 인터페이스는 변경하지 않는다. D는 내부 Value·Average·Difference를 HTTP 모델로 변환할 때 금액은 format(decimal, "f"), 비율/pp는 localcontext(prec=50)에서 0.01 ROUND_HALF_UP으로 직렬화한다. 음의 0은 0으로 정규화하며 비율의 2자리 형식을 유지한다.
 
 ### QueryPlan 검증 (D)
 READY에서 SEARCH는 기본값이 적용된 search_request 필수·corp_codes 비움, DETAIL은 1개, COMPARE는 2~5개, ANALYZE는 1~5개 코드·search_request null. SEARCH의 period는 search_request.period와 동일. 기타 intent도 period는 유효 슬롯. ANALYZE는 needs_analysis=true, SEARCH/DETAIL/COMPARE는 질문에 분석 요청이 있을 때만 true. READY의 기업 코드는 repository로 존재 확인하며 중복 금지. 미지원/재질문은 search_request=null, corp_codes 빈 tuple, needs_analysis=false, 이유 message 필수. LLM 계획의 문자열 기업명은 resolve 후 코드로 교체한다. exact corp_code/stock_code는 우선, 둘의 충돌 및 이름 후보 복수는 재질문. 전체 이름 exact가 유일하면 사용, 그 외 부분 일치 1개만 허용한다. 이름 일치 0개는 재질문. 숫자/기업/기간이 모호하면 자동 추정하지 않는다.

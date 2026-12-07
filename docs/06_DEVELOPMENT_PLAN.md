@@ -1,8 +1,8 @@
 # DEVELOPMENT PLAN | 담당자별 파일 구현 순서
 
-v7.1 · 4인 / 5일 · 저장소 루트 기준 · 구현 파일 중 앱 구현 대상은 계획이며 ZIP에 미포함
+v7.2 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 B의 수정 대상 3개 파일만 포함
 
-전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다. 내부 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)와 참조 코드에 따른다. 기존 순번과 담당은 유지한다. v7.1 추가 문서/예제는 D Day1 보완 작업이며 B/C 검토, A 승인 대상이다.
+전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다. 내부 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)와 참조 코드에 따른다. 기존 순번과 담당은 유지한다. v7.1 추가 문서/예제는 D Day1 보완 작업이며 B/C 검토, A 승인 대상이다. v7.2 통화 보완은 기존 파일 순서·담당을 유지한다.
 
 ## 공통 인수인계 게이트
 | 시점 | 전달 | 산출물 / 합격 기준 |
@@ -108,9 +108,9 @@ Reviewer: C (계정·수식)
 | 01 | `data/raw/dart_financials_2025_all.csv` | 원본 복사 (Git 제외) | — |
 | 02 | `docs/02_DATA_SPEC.md` | 데이터·계산 기준 (C 검토) | CSV / SRS |
 | 03 | `backend/app/data/__init__.py` | 패키지 초기화 | — |
-| 04 | `backend/tests/fixtures/mini.csv` | 합성 원본 21컬럼 및 예외 | 02_DATA_SPEC |
-| 05 | `backend/tests/test_loader.py` | 문자열 코드, 컬럼, 결측 | mini.csv, loader |
-| 06 | `backend/app/data/loader.py` | CSV 문자열 읽기·검증 | config, mini.csv |
+| 04 | `backend/tests/fixtures/mini.csv` | 합성 원본 21컬럼 및 예외(49행, 6기업, 4통화) | 02_DATA_SPEC |
+| 05 | `backend/tests/test_loader.py` | 문자열 코드, 컬럼, 결측, 4통화 및 미지원 코드 거부 | mini.csv, loader |
+| 06 | `backend/app/data/loader.py` | CSV 문자열 읽기·검증 및 정확한 통화 allowlist | config, mini.csv |
 | 07 | `backend/app/data/account_map.py` | 9개 표준 계정 및 exact allowlist | schemas |
 
 ### Day 2
@@ -195,7 +195,7 @@ Reviewer: A (HTTP) / C (Agent)
 | 08 | `docs/contracts/semantic_rules.py` | 공통 의미 검증 참조 | api_contract.json |
 | 09 | `docs/contracts/validate_contract.py` | 정적 계약 검증 | mock_examples, api_contract |
 | 10 | `docs/contracts/validate_responses.py` | 응답 계약 검증 | scenarios, API 계약서 |
-| 11 | `docs/contracts/validate_negative.py` | 17개 변이 검증 | semantic_rules, fixtures |
+| 11 | `docs/contracts/validate_negative.py` | 32개 변이 검증 | semantic_rules, fixtures |
 | 12 | `docs/contracts/examples/internal_contract.py` | 내부 모델/Protocol 참조, AgentResponse 보완 승인 | SDS / 08 |
 | 12a | `docs/08_INTERNAL_INTERFACE_SPEC.md` | 전체 내부 스키마·함수·오류·인수인계 (제공 문서 검토) | SDS / DATA / API 계약 |
 | 12b | `docs/contracts/examples/internal_flow_example.py` | 합성 전달 참조 예제 검사 | internal_contract / mock |
@@ -251,3 +251,15 @@ Reviewer: A (HTTP) / C (Agent)
 - CSV, Parquet, 실제 키는 Git 제외. lockfile은 커밋. Day1 Python/Node/SDK·Ajv 버전 고정. 복사 fixture는 docs 원본과 동기화하고 자동 생성물은 직접 편집하지 않는다.
 - Day3 게이트 미달이면 선택 기능(스파크라인, 후속 질문, CSV export, 선택 상세 팝업)과 CSS 디테일을 먼저 중단. 필수 근거 조회는 유지. 실데이터 또는 LLM 미확보는 SKIP, 완료로 표시하지 않는다.
 - A는 공통 Table/Chart/AnalysisPanel을 재사용하고, B/C/D는 fake repo/finance로 계약 선행 테스트. Day4 이후 Must 변경은 오류 수정만 허용.
+
+## v7.2 기존 개발 파일 보완 (담당/순서 유지)
+| 담당 | 반영 위치 | 완료 기준 |
+|---|---|---|
+| B / Day1 보완 | loader.py, test_loader.py, mini.csv | 4통화 허용 및 6가지 잘못된 코드 거부; 기존 31행 유지 + CNY/JPY 18행; 19개 테스트 |
+| B / Day2 | etl.py, repository.py, test_etl.py, test_repository.py | 원본 ×1 및 Decimal/근거, 품질 보고서에 정책·해시·표본 범위, 알려진 단위 불일치 실패, AccountBundle 경고 |
+| C / Day2~3 | service.py, screening.py, comparison.py, generator.py 및 테스트 | 동일 통화 계산·필터·비교, 전 기간 단위·경고 전파, LLM 가정 유지 |
+| D / Day1 계약·Day3 API | semantic_rules.py, schemas.py, API 및 Agent, test_contract.py | 기존 17개 + 추가 15개 부정 검사, 4통화 및 경고 전파; docs 참조 코드 이관 |
+| A / Day1~2 | validator.ts, formatters.ts, FilterPanel.tsx, 표·차트·분석/근거 UI | 정확한 문자열 단위 변환, 통화 필터/비교 선택, 경고·원문 표시; 외화 독립 예제 활용 |
+
+기존 소스 전체 덮어쓰기 금지. `currency_examples.json`과 `validate_currency.py`는 독립 계약 시험이며 실제 API나 기본 Mock 경로의 외화 검색을 구현한 것은 아니다. A/D는 기존 앱에 해당 검증 및 외화 테스트를 이관한다.
+

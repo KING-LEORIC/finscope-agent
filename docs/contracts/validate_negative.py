@@ -136,4 +136,43 @@ mutate(
     "invalid average count",
     "semantic",
 )
-print("PASS: 17 negative mutations (11 schema + 6 semantic); not live API tests.")
+# v7.2: 팀원 기존 17개 사례 유지. 통화와 표본 검증 경고를 추가.
+for currency in ("EUR", "krw", " ", " USD", "JPY "):
+    check(f"invalid currency {currency!r}", "SearchRequest", {"currency": currency})
+
+mutate(
+    "SearchResult", "search_response",
+    lambda r: r["rows"][0]["series"][0]["points"][0].update(unit="USD"),
+    "search historical series currency", "semantic",
+)
+mutate(
+    "SearchResult", "search_response", lambda r: r["applied"].update(currency="USD"),
+    "search applied currency", "semantic",
+)
+mutate(
+    "DetailResult", "detail_response", lambda r: r["accounts"][0].update(unit="USD"),
+    "detail account currency", "semantic",
+)
+mutate(
+    "CompareResult", "compare_response", lambda r: r["differences"][0].update(unit="USD"),
+    "comparison delta currency", "semantic",
+)
+mixed = deepcopy(m["compare_response"])
+# 두 기업의 내부 단위 및 차트는 각각 정상인 상태에서 비교 기준만 다르게 한다.
+second = mixed["companies"][1]
+second["company"]["currency"] = "USD"
+for value in second["accounts"]:
+    value["unit"] = "USD"
+for series in second["series"]:
+    for value in series["points"]:
+        if value["unit"] == "KRW":
+            value["unit"] = "USD"
+check("mixed compare basis", "CompareResult", mixed, "semantic")
+for model, key in (
+    ("SearchResult", "search_response"), ("DetailResult", "detail_response"),
+    ("CompareResult", "compare_response"), ("AnalysisResult", "analysis_response"),
+    ("AgentResponse", "agent_response"),
+):
+    mutate(model, key, lambda r: r["warnings"].remove("UNIT_SCALE_UNVERIFIED"),
+           model + " missing unit warning", "semantic")
+print("PASS: 32 negative mutations (16 schema + 16 semantic); not live API tests.")

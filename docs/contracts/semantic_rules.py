@@ -4,6 +4,11 @@ from pathlib import Path
 SCHEMAS = json.loads(Path(__file__).with_name('api_contract.json').read_text(encoding='utf-8'))['components']['schemas']
 A = SCHEMAS['AccountKey']['enum']; M = SCHEMAS['MetricKey']['enum']; K = A + M
 P = ['two_back', 'previous', 'current']
+UNIT_WARNING = 'UNIT_SCALE_UNVERIFIED'
+
+
+def require_unit_warning(r):
+    require(UNIT_WARNING in r['warnings'], 'unit scale warning missing')
 
 
 def require(ok, reason):
@@ -20,6 +25,7 @@ def check_semantics(model, r):
         require([v['period'] for v in r['points']] == P, 'series period order')
         require(all(v['key'] == r['key'] for v in r['points']), 'series key')
     elif model == 'DetailResult':
+        require_unit_warning(r)
         for field, keys in [('accounts', A), ('metrics', M)]:
             require([(v['key'], v['period']) for v in r[field]] == [(k,p) for k in keys for p in P], field+' order/coverage')
         vals = {(v['key'],v['period']):v for v in r['accounts']+r['metrics']}
@@ -29,6 +35,7 @@ def check_semantics(model, r):
             require(s['corp_code'] == r['company']['corp_code'] and s['points'] == [vals[s['key'],p] for p in P], 'detail series mismatch')
         require(all(v['unit']==r['company']['currency'] for v in r['accounts']) and all(v['unit']=='%' for v in r['metrics']), 'detail unit')
     elif model == 'SearchResult':
+        require_unit_warning(r)
         a = r['applied']; check_semantics('AppliedSearch', a)
         require((r['page'],r['page_size']) == (a['page'],a['page_size']), 'pagination applied')
         require(0<=r['total']<=r['universe_count'] and 0<=r['excluded_missing']<=r['universe_count']-r['total'], 'search counts')
@@ -45,8 +52,10 @@ def check_semantics(model, r):
             require({s['key'] for s in row['series']}=={'revenue','operating_income'}, 'search series keys')
             for s in row['series']:
                 check_semantics('Series', s)
+                require(all(v['unit'] == row['company']['currency'] for v in s['points']), 'search series units')
                 require(s['corp_code']==row['company']['corp_code'] and next(v for v in s['points'] if v['period']==a['period'])==vals[s['key']], 'search series mismatch')
     elif model == 'CompareResult':
+        require_unit_warning(r)
         cs=r['companies']; base=cs[0]['company']; codes=[d['company']['corp_code'] for d in cs]
         require(len(set(codes))==len(codes),'duplicate compare company')
         for d in cs:
@@ -61,6 +70,8 @@ def check_semantics(model, r):
             require((x['delta'] is None)==(a['value'] is None or b['value'] is None),'difference null')
             # 비율 차이는 표시 전 내부 값으로 계산하므로 wire 값만으로 재계산하지 않는다.
     elif model == 'AnalysisResult':
+        if r['mode'] != 'unavailable':
+            require_unit_warning(r)
         require(r['mode']!='unavailable' or r['sections']==[], 'unavailable sections')
     elif model == 'AgentResponse':
         panels={'search':'SearchResult','detail':'DetailResult','comparison':'CompareResult','analysis':'AnalysisResult'}
@@ -72,6 +83,8 @@ def check_semantics(model, r):
         require(present<=({'analysis','detail','comparison'} if primary=='analysis' else {primary,'analysis'}),'agent allowed panels')
         require(not {'detail','comparison'}<=present,'agent secondary panels')
         for k in present:check_semantics(panels[k],r[k])
+        if present & {'search', 'detail', 'comparison'} or (r['analysis'] is not None and r['analysis']['mode'] != 'unavailable'):
+            require_unit_warning(r)
         if r['analysis'] is not None:
             codes=r['analysis']['corp_codes']
             if r['detail'] is not None: require(codes==[r['detail']['company']['corp_code']], 'analysis detail target')

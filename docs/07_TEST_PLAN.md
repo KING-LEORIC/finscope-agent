@@ -1,6 +1,6 @@
 # TEST PLAN | 담당자별 파일 시험 순서
 
-v7.1 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
+v7.2 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
 
 각 담당 섹션을 위에서 아래로 실행한다. 시험은 구현과 동시에 작성하고 Day4~5 회귀한다. T01~T11은 기존 SRS 추적 ID 유지. 파일은 저장소 루트 기준이다. 내부 데이터 전달 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 기존 T01~T11 ID와 시험 파일은 유지한다.
 
@@ -9,7 +9,7 @@ v7.1 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 | 순서 | Day | 테스트 파일 | ID | 합격 기준 |
 |---:|---|---|---|---|
 | 01 | 1 | `docs/contracts/examples/test_examples.cjs` | T08/T09 | 46개 응답 중 200 의미 검증, 초기/필터 Mock, 81개 근거, 취소·오류; Ajv 실제 설치 후 구조 검증 |
-| 02 | 2 | `frontend/src/tests/client.test.ts` | T09 | 정상/422/404/409/503/500, JSON 오류, abort/stale, 요청-응답 ID, 17개 변이 |
+| 02 | 2 | `frontend/src/tests/client.test.ts` | T09 | 정상/422/404/409/503/500, JSON 오류, abort/stale, 요청-응답 ID, 32개 변이 |
 | 03 | 2 | `frontend/src/tests/FinanceTable.test.tsx` | T08 | Decimal 문자열, N/A와 0, 근거·단위 표시 |
 | 04 | 2 | `frontend/src/tests/ExplorePage.test.tsx` | T02/T08/T09 | 최초 진입 자동 POST {}, loading→rows/KPI/total, 0건·503/500·재시도, 초기화·페이지·필터·취소, StrictMode stale |
 | 05 | 3 | `frontend/src/tests/pages.test.tsx` | T08/T11 | 4화면·라우팅·키보드·차트·비교 제한·분석 상태·Agent 패널; 선택 기능 구현 시 추가 |
@@ -22,9 +22,9 @@ v7.1 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 
 | 순서 | Day | 테스트 파일 | ID | 합격 기준 |
 |---:|---|---|---|---|
-| 01 | 1 | `backend/tests/test_loader.py` | T01 | 21컬럼, 앞자리 0, 영문, 결측, 원본 해시·문자열 |
-| 02 | 2 | `backend/tests/test_etl.py` | T01 | Parquet raw string 보존, 원자적 저장, 단위 불일치 ETL 실패, 품질 보고서 |
-| 03 | 2 | `backend/tests/test_repository.py` | T01/T04 | 기업 인덱스·AccountBundle 27슬롯·Decimal/None·근거 참조 및 ID 재현성, 중복·IS/CIS 라벨 충돌·기간명 공란·복수 실패 |
+| 01 | 1 | `backend/tests/test_loader.py` | T01 | 21컬럼, 앞자리 0, 영문, 결측, 원본 해시·문자열, 4통화 허용, 잘못된 6개 통화 거부(19개 테스트) |
+| 02 | 2 | `backend/tests/test_etl.py` | T01 | Parquet raw string 보존, 원자적 저장, 알려진 단위 불일치 ETL 실패, 품질 보고서(×1 정책·표본 범위·해시) |
+| 03 | 2 | `backend/tests/test_repository.py` | T01/T04 | 기업 인덱스·AccountBundle 27슬롯·Decimal/None·통화 ×1·경고·근거 참조 및 ID 재현성, 중복·IS/CIS 라벨 충돌·기간명 공란·복수 실패 |
 | 04 | 3 | `backend/tests/test_real_data.py` | T04 | 실제 삼성전자 9계정·6지표·전전기 ROE N/A·원문 행; C 검토 |
 | 05 | 4~5 | `backend/tests/test_real_data.py` | T01/T04 | 원본 해시/단위 재현·데이터 예외 회귀 |
 
@@ -51,12 +51,12 @@ v7.1 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 |---:|---|---|---|---|
 | 01 | 1 | `docs/contracts/validate_contract.py` | T09 | 7 API, 38 모델, 81 근거, 기본값 및 fixture |
 | 02 | 1 | `docs/contracts/validate_responses.py` | T09 | 46개 fixture·33 상태 조합, 요청 기본값과 applied 일치 |
-| 03 | 1 | `docs/contracts/validate_negative.py` | T09 | 17개 변이 거부 |
+| 03 | 1 | `docs/contracts/validate_negative.py` | T09 | 32개 변이 거부 |
 | 03a | 1 | `docs/contracts/examples/internal_flow_example.py` | T04/T09 | 합성 AccountBundle 27개, 상세·검색·비교·분석 사실·AgentResponse 8개 사례; 실제 앱 검사와 별개 |
 | 04 | 2 | `backend/tests/test_router.py` | T07 | SDS 21개 사례, 의도·조건·문맥·금지 입력 |
 | 05 | 3 | `backend/tests/test_agent.py` | T07/T11 | 최대 4도구, injection, timeout 전후·공유 재시도·부분 성공·미지원; 선택 기능 |
 | 06 | 3 | `backend/tests/test_api.py` | T09/T02 | health 200/503/500, POST {} 초기 목록과 기본값, 준비 전 503, LLM 없이 200, 7 API 정상/422/404/409/503/500, CORS |
-| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 46개 fixture·17개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null, 공통 내부 모델 → wire 필드 변환 및 Agent 패널 |
+| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 46개 fixture·32개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null, 공통 내부 모델 → wire 필드 변환 및 Agent 패널 |
 | 08 | 4 | `backend/tests/test_performance.py` | T10 | 실데이터 warm 검색/상세 각 20회 p95, 환경 기록 |
 | 09 | 5 | `backend/tests/test_api.py` | T09 | 실제 API·장애 및 회귀 |
 
@@ -101,6 +101,7 @@ python -m pip install jsonschema
 python docs/contracts/validate_contract.py
 python docs/contracts/validate_responses.py
 python docs/contracts/validate_negative.py
+python docs/contracts/validate_currency.py
 python docs/contracts/examples/internal_flow_example.py
 tsc --strict --noEmit --target ES2022 --lib ES2022,DOM --module commonjs docs/contracts/examples/*.ts
 # Node 참조 시험 (별도 임시 디렉터리로 컴파일)
@@ -132,4 +133,18 @@ TypeScript는 팀 설치 환경에서 실행한다. 전체 OpenAPI 규격 검증
 
 
 ## 공동 검증 원칙
-Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 시험, Day4 실데이터/E2E/LLM/성능. Ajv 8 2020-12를 설치 후 46개 fixture 및 17개 변이 전체에 createValidator를 적용한다. Node 참조 시험은 Ajv 없이 의미 검증만 수행한다. FastAPI 자동 명세는 기준 API 계약서와 의미 비교하며 Pydantic custom 검증은 실제 요청/응답 시험을 별도로 수행한다. 409/503/500은 각각 setup을 재현한다. 원본·실제 앱·LLM 미실행은 SKIP이며 mock 통과로 대체하지 않는다.
+Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 시험, Day4 실데이터/E2E/LLM/성능. Ajv 8 2020-12를 설치 후 46개 fixture 및 32개 변이 전체에 createValidator를 적용한다. Node 참조 시험은 Ajv 없이 의미 검증만 수행한다. FastAPI 자동 명세는 기준 API 계약서와 의미 비교하며 Pydantic custom 검증은 실제 요청/응답 시험을 별도로 수행한다. 409/503/500은 각각 setup을 재현한다. 원본·실제 앱·LLM 미실행은 SKIP이며 mock 통과로 대체하지 않는다.
+
+## v7.2 통화·금액 회귀 상세 (기존 T01/T02/T03/T04/T05/T08/T09)
+| 담당/ID | 시험 | 합격 기준 |
+|---|---|---|
+| B/T01 | 기존 mini 31행 + 18행 | 49행, 21+1컬럼, 6기업, 4통화. 원래 31행/행 순번 유지. 기존 9개 및 추가 10개 pytest 통과 |
+| B/T01 | EUR, krw, 공백, 빈값, 앞/뒤 공백 및 기업 내부 혼재 | 같은 기업 전체가 잘못된 통화여도 실패, 정정/추정하지 않음 |
+| B/T01/T04 | 원본 해시, 4통화 전수 검사와 표본 금액 재현 | 분포와 표본 매출 일치. 전수 스케일 검증으로 간주하지 않음; 품질 보고서와 경고 확인 |
+| C/T02/T03/T05 | KRW/USD/CNY/JPY, 동일 통화 필터·비교 및 혼합 비교 | ×1 Decimal 그대로, 같은 통화만 정렬/비교, 혼합 비교 409/Agent 재질문, %와 pp 구분 |
+| D/A/T09 | 의미 검증 | 모든 검색 차트 기간 단위, 상세/비교 단위, 요청 통화, 상위·중첩 결과의 경고; 기존 17개 + 신규 15개 부정 검사 |
+| D/A/T09 | `contracts/currency_examples.json` 및 `validate_currency.py` | USD/CNY/JPY 독립 검색·각 3개 상세, 81개 근거씩, USD 비교. 기존 46개 HTTP mock은 별도 유지 |
+| A/T08 | `currency_format.ts` 참조 테스트 및 실제 UI 이관 | 원/달러/위안/엔, N/A/0/음수, 2^53 초과 소수, 표시 HALF_UP, 정확한 필터 문자열, 입력 오류 및 128자 제한 |
+
+실제 FastAPI/React/Ajv 및 C/D 구현 테스트는 별도로 수행한다. 참조 코드 통과를 실제 앱 완료로 기록하지 않는다.
+

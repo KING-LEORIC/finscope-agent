@@ -1245,6 +1245,7 @@
     "last_intent": "DETAIL"
   },
   "warnings": [
-    "MOCK_DATA"
+    "MOCK_DATA",
+    "UNIT_SCALE_UNVERIFIED"
   ]
 }

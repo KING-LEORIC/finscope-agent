@@ -15,11 +15,12 @@ const eq = (a: unknown,b: unknown): boolean => {
 };
 const unique = (a: string[]) => new Set(a).size===a.length;
 const sameSet = (a: string[],b: string[]) => unique(a)&&a.length===b.length&&a.every(x=>b.includes(x));
+const hasUnitWarning = (r: {warnings: string[]}) => r.warnings.includes('UNIT_SCALE_UNVERIFIED');
 const slot = (v: Value) => `${v.key}:${v.period}`;
 const seriesOK = (s: Series) => eq(s.points.map(v=>v.period),periods)&&s.points.every(v=>v.key===s.key);
 const detailOK = (r: DetailResult) => {
   const all=[...r.accounts,...r.metrics];
-  return eq(r.accounts.map(slot),accounts.flatMap(k=>periods.map(p=>`${k}:${p}`))) &&
+  return hasUnitWarning(r) && eq(r.accounts.map(slot),accounts.flatMap(k=>periods.map(p=>`${k}:${p}`))) &&
     eq(r.metrics.map(slot),metrics.flatMap(k=>periods.map(p=>`${k}:${p}`))) &&
     r.accounts.every(v=>v.unit===r.company.currency) && r.metrics.every(v=>v.unit==='%') &&
     eq(r.series.map(s=>s.key),keys) && r.series.every(s=>seriesOK(s)&&s.corp_code===r.company.corp_code&&
@@ -27,7 +28,7 @@ const detailOK = (r: DetailResult) => {
 };
 const searchOK = (r: SearchResult) => {
   const a=r.applied;
-  return unique(a.trends.map(t=>t.key)) && r.page===a.page && r.page_size===a.page_size &&
+  return hasUnitWarning(r) && unique(a.trends.map(t=>t.key)) && r.page===a.page && r.page_size===a.page_size &&
     r.total>=0 && r.total<=r.universe_count && r.excluded_missing>=0 && r.excluded_missing<=r.universe_count-r.total &&
     r.rows.length===Math.max(0,Math.min(r.page_size,r.total-(r.page-1)*r.page_size)) &&
     unique(r.rows.map(x=>x.company.corp_code)) && sameSet(r.averages.map(x=>x.key),metrics) &&
@@ -36,18 +37,18 @@ const searchOK = (r: SearchResult) => {
       sameSet(row.values.map(slot),keys.map(k=>`${k}:${a.period}`)) &&
       row.values.every(v=>v.unit===(metrics.includes(v.key)?'%':row.company.currency)) &&
       sameSet(row.series.map(s=>s.key),['revenue','operating_income']) &&
-      row.series.every(s=>seriesOK(s)&&s.corp_code===row.company.corp_code&&
+      row.series.every(s=>seriesOK(s)&&s.points.every(v=>v.unit===row.company.currency)&&s.corp_code===row.company.corp_code&&
         eq(s.points.find(v=>v.period===a.period),row.values.find(v=>v.key===s.key))));
 };
 const compareOK = (r: CompareResult) => {
   const base=r.companies[0].company, codes=r.companies.map(d=>d.company.corp_code);
   const value=(code: string,k: Key)=>{const d=r.companies.find(x=>x.company.corp_code===code)!;return [...d.accounts,...d.metrics].find(v=>v.key===k&&v.period===r.period)!;};
-  return unique(codes) && r.companies.every(d=>detailOK(d)&&d.company.currency===base.currency&&d.company.fs_div===base.fs_div&&d.company.bsns_year===base.bsns_year&&d.company.reprt_code===base.reprt_code) &&
+  return hasUnitWarning(r) && unique(codes) && r.companies.every(d=>detailOK(d)&&d.company.currency===base.currency&&d.company.fs_div===base.fs_div&&d.company.bsns_year===base.bsns_year&&d.company.reprt_code===base.reprt_code) &&
     sameSet(r.differences.map(x=>`${x.target_corp_code}:${x.key}`),codes.slice(1).flatMap(c=>keys.map(k=>`${c}:${k}`))) &&
     r.differences.every(x=>x.base_corp_code===codes[0]&&x.period===r.period&&x.unit===(metrics.includes(x.key)?'pp':base.currency)&&
       (x.delta===null)===(value(codes[0],x.key).value===null||value(x.target_corp_code,x.key).value===null));
 };
-const analysisOK = (r: AnalysisResult) => r.mode!=='unavailable'||r.sections.length===0;
+const analysisOK = (r: AnalysisResult) => r.mode==='unavailable'?r.sections.length===0:hasUnitWarning(r);
 const agentOK = (r: AgentResponse) => {
   const fields=['search','detail','comparison','analysis'] as const;
   const present=fields.filter(k=>r[k]!==null);
@@ -55,6 +56,7 @@ const agentOK = (r: AgentResponse) => {
   const primary={SEARCH:'search',DETAIL:'detail',COMPARE:'comparison',ANALYZE:'analysis',UNSUPPORTED:null}[r.intent];
   if(!primary||!present.some(k=>k===primary)||present.some(k=>!(primary==='analysis'?['analysis','detail','comparison']:[primary,'analysis']).includes(k))||(r.detail&&r.comparison))return false;
   if((r.search&&!searchOK(r.search))||(r.detail&&!detailOK(r.detail))||(r.comparison&&!compareOK(r.comparison))||(r.analysis&&!analysisOK(r.analysis)))return false;
+  if((r.search||r.detail||r.comparison||(r.analysis&&r.analysis.mode!=='unavailable'))&&!hasUnitWarning(r))return false;
   if(r.analysis){const a=r.analysis;
     if(r.detail&&!eq(a.corp_codes,[r.detail.company.corp_code]))return false;
     if(r.comparison&&(!eq(a.corp_codes,r.comparison.companies.map(d=>d.company.corp_code))||a.period!==r.comparison.period))return false;

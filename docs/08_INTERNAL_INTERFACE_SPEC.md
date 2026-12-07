@@ -1,6 +1,6 @@
 # INTERNAL INTERFACE SPEC | 백엔드 모듈 간 인터페이스 및 스키마
 
-v7.1 · 2026-12-07 · D 계약 책임 / B·C 구현 및 검토 / A 승인
+v7.2 · 2026-12-07 · D 계약 책임 / B·C 구현 및 검토 / A 승인
 
 **읽는 방법:** 담당 구간의 호출 표 → 해당 객체 필드 사전 → 예시 → 인수 기준 순으로 확인한다. 본 문서는 기존 v7 계약을 개발자가 쉽게 사용할 수 있도록 통합 설명한다. 기존 함수 시그니처와 외부 API는 유지하며, SDS에 이름만 있던 내부 `AgentResponse`는 v7.1 참조 코드에 추가했다. 팀 승인 및 실제 앱 이관은 별도다.
 
@@ -88,7 +88,7 @@ B의 현재 코드: `loader.py`의 `load_csv(path: str | Path) -> pd.DataFrame`(
 - **`AgentStatus`**: `Literal['OK', 'PARTIAL', 'NEED_CLARIFICATION', 'UNSUPPORTED']`
 
 - `str` 코드: 기업코드 8자리 숫자, 종목코드 6자리 숫자/대문자, 공시번호 14자리 숫자. 앞자리 0 보존.
-- `Decimal`: 계산 정밀도 50자리, float 금지. `None`은 결측/오류, 0은 유효값. 비율/pp는 HTTP 변환에서 소수 2자리 ROUND_HALF_UP, 금액은 `format(value, "f")`; 음의 0 정규화. wire 숫자 문자열 최대 128자.
+- `Decimal`: 계산 정밀도 50자리, float 금지. `None`은 결측/오류, 0은 유효값. 비율/pp는 HTTP 변환에서 소수 2자리 ROUND_HALF_UP, 금액은 기본 통화 단위 ×1 가정 및 `format(value, "f")`; 음의 0 정규화. wire 숫자 문자열 최대 128자.
 - 기간 순서: `two_back → previous → current`. 사업연도와 기간 슬롯은 동일 개념이 아니다. 원본 기수명을 유지한다.
 - 계정/지표 순서는 위 AccountKey/MetricKey 순서. `AccountBundle.accounts`는 계정별 3기간을 순서대로 27개 모두 포함한다.
 - `Status`는 개별 Value 상태, `AgentStatus`는 HTTP 200 안의 Agent 업무 상태다. OK인 Value는 non-null 및 근거 ID 1개 이상; 나머지는 value=None. 경고 문자열은 중복 없이 전달한다.
@@ -552,4 +552,7 @@ NEED_CLARIFICATION/UNSUPPORTED는 검색 요청 None, 기업코드 빈 tuple, ne
 python docs/contracts/examples/internal_flow_example.py
 ```
 
-참조 예제는 합성 mock을 공통 Python 모델로 변환하여 B→C/D 전달 형태를 검사한다. 실제 Repository/FinanceService/Agent 구현의 시험이 아니다. 기존 외부 검증 명령은 TEST PLAN을 따른다. 변경은 D가 B/C/A와 합의한 후 내부 참조 코드·본 문서·관련 SDS/시험 및 wire 영향이 있는 경우 API 계약·타입·fixture를 함께 갱신한다. **v7.1은 기존 7개 API/38개 wire 스키마/46개 응답을 변경하지 않는다.**
+참조 예제는 합성 mock을 공통 Python 모델로 변환하여 B→C/D 전달 형태를 검사한다. 실제 Repository/FinanceService/Agent 구현의 시험이 아니다. 기존 외부 검증 명령은 TEST PLAN을 따른다. 변경은 D가 B/C/A와 합의한 후 내부 참조 코드·본 문서·관련 SDS/시험 및 wire 영향이 있는 경우 API 계약·타입·fixture를 함께 갱신한다. **v7.2는 기존 7개 API/38개 wire 스키마/46개 HTTP 시나리오와 내부 모델·Protocol을 유지한다.** 단위 경고/의미 검증 및 예시를 보강했다.
+
+## v7.2 금액 단위 계약 (DATA SPEC 11절 참조)
+B의 `AccountBundle.accounts` 27개 Value의 금액은 원본 ×1 Decimal 또는 None, `Value.unit == CompanyRef.currency`이다. `Evidence.raw_amount`는 원문, Evidence.amount는 해당 숫자; 새 필드 또는 별도 배율 필드를 추가하지 않는다. `AccountBundle.warnings`의 `UNIT_SCALE_UNVERIFIED`는 C/D가 검색·상세·비교·유효 분석과 해당 Agent 응답에 전파한다. C의 비율 단위 %, 차이 pp 및 동일 통화 비교 제약은 유지한다. D의 wire 변환은 숫자 문자열 정밀도 유지, A의 표시/필터 변환은 기본 통화와 표시 배율을 분리한다. 표본 기반 단위 가정이므로 전수 검증 완료라고 주장하지 않는다. 상세 책임·예외는 02/04/05 문서를 기준으로 한다.

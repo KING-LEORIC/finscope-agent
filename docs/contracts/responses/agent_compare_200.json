@@ -2682,6 +2682,7 @@
     "last_intent": "COMPARE"
   },
   "warnings": [
-    "MOCK_DATA"
+    "MOCK_DATA",
+    "UNIT_SCALE_UNVERIFIED"
   ]
 }
