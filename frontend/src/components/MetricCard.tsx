@@ -1,12 +1,10 @@
 // 수치·상태·근거 ID 타입 참조 목적
-// - Value : 카드에 표시할 원문 Decimal 값과 결측 사유 타입 보장
 import type { Value } from '../api/types';
 // 문자열 정밀도 보존 및 결측 사유 포맷터 참조 목적
-// - formatPeriodLabel, formatStatusReason, formatValue : JS number 변환 없는 안전한 표시
 import { formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
 
 /**
- * 단일 계정 또는 재무비율을 카드 형태로 표시하고 N/A 사유 및 근거 조회 버튼을 제공하는 컴포넌트
+ * 테마 변수(fs-card, fs-num)를 적용해 시안 A/B/C 모두에서 일관된 카드 위계를 제공하는 지표 카드
  */
 
 type MetricCardProps = {
@@ -24,29 +22,32 @@ export function MetricCard({ label, item, onInspectEvidence }: MetricCardProps) 
   const hasEvidence = Boolean(item && item.evidence_ids.length > 0 && onInspectEvidence);
 
   return (
-    <div className="flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
+    <div className="fs-card flex flex-col justify-between p-4">
       <div className="flex items-start justify-between gap-2">
-        <span className="text-xs font-medium text-slate-500">{label}</span>
+        <span className="fs-muted text-xs font-medium">{label}</span>
         {item && (
-          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">
+          <span
+            className="rounded px-1.5 py-0.5 text-[11px]"
+            style={{ backgroundColor: 'var(--fs-bg-subtle)' }}
+          >
             {formatPeriodLabel(item.period, item.period_label)}
           </span>
         )}
       </div>
 
       <div className="mt-2">
-        <p className={`font-mono text-lg font-bold ${display === 'N/A' ? 'text-slate-400' : 'text-slate-900'}`}>
+        <p className={`fs-num font-mono text-lg font-bold ${display === 'N/A' ? 'fs-muted opacity-60' : ''}`}>
           {display}
         </p>
-        {reason && <p className="mt-0.5 text-xs text-amber-700">{reason}</p>}
+        {reason && <p className="mt-0.5 text-xs text-amber-600">{reason}</p>}
       </div>
 
       {hasEvidence && (
-        <div className="mt-3 pt-2 border-t border-slate-100">
+        <div className="mt-3 border-t pt-2" style={{ borderColor: 'var(--fs-border)' }}>
           <button
             type="button"
             onClick={() => onInspectEvidence!(label, item!.evidence_ids)}
-            className="text-xs font-medium text-blue-600 hover:underline"
+            className="fs-accent-link text-xs font-medium hover:underline"
           >
             근거 보기 ({item!.evidence_ids.length})
           </button>
@@ -57,5 +58,5 @@ export function MetricCard({ label, item, onInspectEvidence }: MetricCardProps) 
 }
 
 /**
- * 상세·Agent 화면에서 동일한 수치 정밀도와 근거 진입점을 재사용하도록 설계한 카드 컴포넌트
+ * 시안별 라운드·그림자·보더 토큰을 자동 상속받도록 설계한 재사용 카드 컴포넌트
  */
