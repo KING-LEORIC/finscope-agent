@@ -13,6 +13,7 @@ import { useApi } from '../hooks/useApi';
 import { RequestState } from '../components/RequestState';
 import { MetricCard } from '../components/MetricCard';
 import { TrendChart } from '../components/TrendChart';
+import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 // 정밀 문자열 포맷터 참조 목적
 import { formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
@@ -153,32 +154,10 @@ export function DetailPage() {
                 </div>
               )}
               {analyzeApi.state.kind === 'success' && (
-                <div className="space-y-3 rounded-lg border border-indigo-200 bg-indigo-50/50 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-base font-bold text-slate-900">AI 재무 분석</h2>
-                    <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-indigo-700 border border-indigo-200">
-                      모드: {analyzeApi.state.data.mode}
-                    </span>
-                  </div>
-                  <p className="text-sm text-slate-800">{analyzeApi.state.data.summary}</p>
-                  {analyzeApi.state.data.sections.map((sec, idx) => (
-                    <div key={idx} className="rounded-md border border-slate-200 bg-white p-3 text-sm">
-                      <div className="flex items-center justify-between">
-                        <h3 className="font-semibold text-slate-900">{sec.title}</h3>
-                        {sec.evidence_ids.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setEvidenceTarget({ title: sec.title, ids: sec.evidence_ids })}
-                            className="text-xs text-blue-600 hover:underline"
-                          >
-                            근거 ({sec.evidence_ids.length})
-                          </button>
-                        )}
-                      </div>
-                      <p className="mt-1 text-slate-700">{sec.text}</p>
-                    </div>
-                  ))}
-                </div>
+                <AnalysisPanel
+                  analysis={analyzeApi.state.data}
+                  onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                />
               )}
 
               {/* 6개 재무비율 카드 */}
@@ -283,5 +262,5 @@ export function DetailPage() {
 }
 
 /**
- * 3기간 원문 데이터, 금액/% 축 분리 차트, 독립 AI 분석 및 근거 모달을 결합한 기업 상세 페이지
+ * 3기간 원문 데이터, 금액/% 축 분리 차트, 공통 AnalysisPanel 및 근거 모달을 결합한 기업 상세 페이지
  */
