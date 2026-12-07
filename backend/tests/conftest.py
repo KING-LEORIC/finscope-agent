@@ -1,4 +1,5 @@
 """백엔드 테스트 공용 Fake 구현체 및 FastAPI TestClient fixture."""
+
 import json
 from dataclasses import fields, is_dataclass
 from decimal import Decimal
@@ -54,15 +55,21 @@ def _decode_internal(tp: Any, obj: Any) -> Any:
         return tuple(_decode_internal(args[0], item) for item in obj)
     if is_dataclass(tp):
         hints = get_type_hints(tp)
-        return tp(**{f.name: _decode_internal(hints[f.name], obj[f.name]) for f in fields(tp)})
+        return tp(
+            **{f.name: _decode_internal(hints[f.name], obj[f.name]) for f in fields(tp)}
+        )
     return obj
 
 
 class FakeRepository:
     """DataRepository Protocol을 구현하는 합성 데이터 저장소."""
 
-    def __init__(self, details: list[DetailResult], evidence_by_id: dict[str, Evidence]) -> None:
-        self._details: dict[str, DetailResult] = {d.company.corp_code: d for d in details}
+    def __init__(
+        self, details: list[DetailResult], evidence_by_id: dict[str, Evidence]
+    ) -> None:
+        self._details: dict[str, DetailResult] = {
+            d.company.corp_code: d for d in details
+        }
         self._evidence: dict[str, Evidence] = dict(evidence_by_id)
 
     def resolve(self, query: str) -> list[CompanyRef]:
@@ -112,7 +119,9 @@ class FakeFinanceService:
     """FinanceService Protocol을 구현하는 테스트용 재무 서비스."""
 
     def __init__(self, details: list[DetailResult]) -> None:
-        self._details: dict[str, DetailResult] = {d.company.corp_code: d for d in details}
+        self._details: dict[str, DetailResult] = {
+            d.company.corp_code: d for d in details
+        }
 
     def detail(self, corp_code: str) -> DetailResult:
         result = self._details.get(corp_code)
@@ -142,7 +151,9 @@ class FakeFinanceService:
             row_series = tuple(
                 s for s in d.series if s.key in ("revenue", "operating_income")
             )
-            all_rows.append(SearchRow(company=d.company, values=row_values, series=row_series))
+            all_rows.append(
+                SearchRow(company=d.company, values=row_values, series=row_series)
+            )
 
         averages: list[Average] = []
         for m_key in METRIC_KEYS:
@@ -203,7 +214,9 @@ class FakeFinanceService:
                     else None
                 )
                 unit = "pp" if key in METRIC_KEYS else base.currency
-                ev_ids = tuple(dict.fromkeys((*base_val.evidence_ids, *target_val.evidence_ids)))
+                ev_ids = tuple(
+                    dict.fromkeys((*base_val.evidence_ids, *target_val.evidence_ids))
+                )
                 differences.append(
                     Difference(
                         base_corp_code=base.corp_code,
@@ -237,11 +250,7 @@ class FakeReportGenerator:
         self.calls: list[dict[str, Any]] = []
 
     def generate(
-        self,
-        result: AnalysisFacts,
-        question: str,
-        period: Period,
-        deadline: float,
+        self, result: AnalysisFacts, question: str, period: Period, deadline: float
     ) -> AnalysisResult:
         self.calls.append(
             {
