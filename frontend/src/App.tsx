@@ -1,5 +1,5 @@
 // 비교 대상 기업 코드 상태 관리 목적
-// - useState : 탐색·비교 화면 간 선택 기업 목록(최대 5개) 공유
+// - useState : 탐색·비교·Agent 화면 간 선택 기업 목록(최대 5개) 공유
 import { useState } from 'react';
 // SPA 라우팅 트리 구성 목적
 // - BrowserRouter, Navigate, Route, Routes : 4개 화면 경로 매핑 및 미등록 경로 리다이렉트
@@ -39,8 +39,14 @@ export function App() {
             element={<ExplorePage selectedCodes={selectedCodes} onToggleSelect={handleToggleSelect} />}
           />
           <Route path="/companies/:corpCode" element={<DetailPage />} />
-          <Route path="/compare" element={<ComparePage selectedCodes={selectedCodes} />} />
-          <Route path="/agent" element={<AgentPage />} />
+          <Route
+            path="/compare"
+            element={<ComparePage selectedCodes={selectedCodes} onToggleSelect={handleToggleSelect} />}
+          />
+          <Route
+            path="/agent"
+            element={<AgentPage selectedCodes={selectedCodes} onToggleSelect={handleToggleSelect} />}
+          />
           {/* 정의되지 않은 경로 접근 시 기본 탐색 화면으로 복귀 */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
@@ -50,5 +56,5 @@ export function App() {
 }
 
 /**
- * 선택 상태를 최상위 App에 두어 페이지 이동 시에도 비교 목록이 유지되도록 한 설계
+ * 선택 상태를 최상위 App에 두어 탐색·비교·Agent 간 이동 시에도 선택 목록이 유지되도록 한 설계
  */
