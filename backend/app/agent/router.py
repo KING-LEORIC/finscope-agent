@@ -34,8 +34,32 @@ DEFAULT_LLM_CALL_TIMEOUT: float = 20.0
 VALID_PERIODS: tuple[Period, ...] = ("two_back", "previous", "current")
 SUPPORTED_CURRENCIES: tuple[Currency, ...] = ("KRW", "USD", "CNY", "JPY")
 
+
+def _strict_search_schema(schema: Any) -> Any:
+    """공통 검색 계약을 구조화 출력용으로 변환하고 입력 검증은 Pydantic에 맡긴다."""
+    if isinstance(schema, list):
+        return [_strict_search_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    stripped = {"title", "default", "pattern", "maxLength", "minimum", "maximum"}
+    result = {
+        key: _strict_search_schema(value)
+        for key, value in schema.items()
+        if key not in stripped
+    }
+    if result.get("type") == "object":
+        result["required"] = list(result["properties"])
+        result["additionalProperties"] = False
+    return result
+
+
+_LLM_SEARCH_REQUEST = _strict_search_schema(schemas.SearchRequest.model_json_schema())
+# #/$defs 참조는 전체 계획 스키마의 루트를 기준으로 해석한다.
+_LLM_SEARCH_DEFINITIONS = _LLM_SEARCH_REQUEST.pop("$defs", {})
+
 LLM_PLAN_SCHEMA: dict[str, Any] = {
     "type": "object",
+    "$defs": _LLM_SEARCH_DEFINITIONS,
     "additionalProperties": False,
     "required": [
         "state",
@@ -55,7 +79,7 @@ LLM_PLAN_SCHEMA: dict[str, Any] = {
         "period": {"type": "string", "enum": ["two_back", "previous", "current"]},
         "needs_analysis": {"type": "boolean"},
         "company_queries": {"type": "array", "items": {"type": "string"}},
-        "search_request": {"type": ["object", "null"]},
+        "search_request": {"anyOf": [_LLM_SEARCH_REQUEST, {"type": "null"}]},
         "message": {"type": "string"},
     },
 }
@@ -140,6 +164,12 @@ _SEARCH_KW_RE = re.compile(r"(찾아|찾고|검색|목록|리스트|조회해|�
 _COMPARE_KW_RE = re.compile(r"(비교|\bvs\b|대비)", re.IGNORECASE)
 _DETAIL_KW_RE = re.compile(r"(상세|재무제표|정보)")
 _CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
+_METRIC_LOOKUP_RE = re.compile(
+    rf"^(?P<company>.+?)\s+(?:(?:전전기|전기|당기)\s+)?"
+    rf"(?:{_KEY_ALT}|재무\s*지표|지표)(?:\s*(?:을|를|은|는|만))?"
+    r"\s*(?:알려\s*줘|보여\s*줘|조회해\s*줘)[?.!]*$",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -345,7 +375,7 @@ def _extract_filters(question: str) -> list[Filter]:
 def _extract_trends(question: str) -> tuple[list[Trend], bool]:
     trends: list[Trend] = []
     inc_kw = ("증가", "상승", "성장", "우상향")
-    dec_kw = ("감소", "하락", "축소", "우하향")
+    dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄어")
 
     for target_key, kw_pat in (
         ("revenue", r"매출액|매출(?!성장률|증가율)"),
@@ -517,8 +547,13 @@ class AgentRouter:
                 message="",
             )
 
-        # 2) SEARCH
+        # 기업명과 지표가 명시된 요청은 ‘조회해 줘’ 때문에 일반 검색으로 분류되기 전에 확인한다.
         filters = _extract_filters(q)
+        metric_lookup = _METRIC_LOOKUP_RE.fullmatch(q)
+        if metric_lookup is not None and not (filters or trends):
+            return self._plan_metric_lookup(metric_lookup["company"], period)
+
+        # 2) SEARCH
         currency, curr_ok = _extract_currency(q)
         if not curr_ok:
             return _clarification("지원하는 통화는 KRW, USD, CNY, JPY입니다.", period=period)
@@ -592,6 +627,37 @@ class AgentRouter:
 
         return None
 
+    def _plan_metric_lookup(self, target: str, period: Period) -> QueryPlan:
+        """명시된 기업의 상세 수치로 연결하고 비슷한 이름은 후보를 안내한다."""
+        resolution = resolve_company_target(target, self._repository)
+        if resolution.company is None and resolution.status == "ambiguous":
+            # 입력으로 시작하는 기업을 먼저 보여주고 같은 그룹은 종목코드순으로 정렬한다.
+            matches = sorted(
+                resolution.candidates,
+                key=lambda item: (not item.corp_name.casefold().startswith(target.casefold()), item.stock_code),
+            )
+            candidates = ", ".join(
+                f"{item.corp_name}({item.stock_code})" for item in matches[:5]
+            )
+            return _clarification(
+                f"'{target}'에 해당하는 기업이 여러 곳입니다. 다음 중 기업명을 지정해 주세요. {candidates}",
+                period=period,
+            )
+        if resolution.company is None:
+            return _clarification(
+                f"'{target}'에 해당하는 상장기업을 찾지 못했습니다. 정확한 기업명 또는 종목코드를 입력해 주세요.",
+                period=period,
+            )
+        return QueryPlan(
+            state="READY",
+            intent="DETAIL",
+            search_request=None,
+            corp_codes=(resolution.company.corp_code,),
+            period=period,
+            needs_analysis=True,
+            message="",
+        )
+
     def _plan_by_llm(
         self,
         q: str,
@@ -604,7 +670,8 @@ class AgentRouter:
                 "role": "system",
                 "content": (
                     "FinSight AI 질의 계획기. 허용 의도는 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED만 사용한다. "
-                    "기업명은 company_queries에 문자열로 반환한다."
+                    "기업명은 company_queries에 문자열로 반환한다. "
+                    "검색 계획에만 search_request를 채우고, 선택하지 않은 조건은 기본값이나 빈 배열을 사용한다."
                 ),
             },
             {
