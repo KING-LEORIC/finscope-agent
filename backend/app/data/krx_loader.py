@@ -4,6 +4,7 @@ import csv
 import re
 from datetime import date, datetime
 from pathlib import Path
+from time import monotonic
 
 import requests
 
@@ -38,7 +39,6 @@ WEBSITE_COLUMNS = [
 ]
 
 WEBSITE_MAP = dict(zip(WEBSITE_COLUMNS, FIELD_MAP))
-
 MARKETS = frozenset({"KOSPI", "KOSDAQ"})
 
 API_ENDPOINTS = {
@@ -47,6 +47,22 @@ API_ENDPOINTS = {
 }
 
 API_TIMEOUT = 10
+
+
+class NoListingsAvailableError(ValueError):
+    """양 시장의 상장 목록이 모두 제공되지 않은 상태."""
+
+
+def _request_timeout(deadline: float | None) -> float:
+    """남은 수집 시간에 맞춰 요청 타임아웃을 반환한다."""
+    if deadline is None:
+        return API_TIMEOUT
+
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("KRX 데이터 수집 시간 예산을 초과했습니다.")
+
+    return min(API_TIMEOUT, remaining)
 
 
 def parse_as_of_date(value: str) -> date:
@@ -97,7 +113,6 @@ def normalize_listings(
             raise ValueError("KRX 필수 필드가 누락되었거나 올바르지 않습니다.")
 
         row = {target: raw[source] for source, target in FIELD_MAP.items()}
-
         code = row["stock_code"]
         isin = row["isin"]
         market = normalize_market(row["market"])
@@ -105,28 +120,21 @@ def normalize_listings(
 
         if not re.fullmatch(r"[0-9A-Z]{6}", code):
             raise ValueError("올바르지 않은 종목코드입니다.")
-
         if not re.fullmatch(r"[0-9A-Z]{12}", isin):
             raise ValueError("올바르지 않은 ISIN입니다.")
-
         if not row["stock_name"].strip():
             raise ValueError("종목명이 누락되었습니다.")
-
         if market not in MARKETS:
             raise ValueError("지원하지 않는 시장입니다.")
-
         if listed_at > reference_date:
             raise ValueError("상장일이 데이터 기준일보다 늦습니다.")
-
         if code in stock_codes or isin in isins:
             raise ValueError("중복 종목코드 또는 ISIN이 존재합니다.")
 
         stock_codes.add(code)
         isins.add(isin)
-
         row["market"] = market
         row["listed_at"] = listed_at.isoformat()
-
         listings.append(row)
 
     if {row["market"] for row in listings} != MARKETS:
@@ -149,14 +157,12 @@ def load_krx_csv(
             raise ValueError("KRX CSV 컬럼 또는 순서가 명세와 다릅니다.")
 
         rows = []
-
         for row in reader:
             if None in row or any(v is None for v in row.values()):
                 raise ValueError("KRX CSV 행 구조가 올바르지 않습니다.")
 
             if website:
                 row = {WEBSITE_MAP[key]: value for key, value in row.items()}
-
                 if row["MKT_TP_NM"] == "KONEX":
                     continue
 
@@ -165,28 +171,38 @@ def load_krx_csv(
     return normalize_listings(rows, as_of_date)
 
 
-def fetch_krx_listings(api_key: str, as_of_date: str) -> list[dict[str, str]]:
+def fetch_krx_listings(
+    api_key: str, as_of_date: str, *, deadline: float | None = None
+) -> list[dict[str, str]]:
     """동일 기준일의 KOSPI·KOSDAQ 상장 종목을 수집한다."""
     if not api_key or not api_key.strip():
         raise ValueError("KRX API 키가 설정되지 않았습니다.")
 
     reference_date = parse_as_of_date(as_of_date)
     rows = []
+    empty_markets = []
 
     for market, url in API_ENDPOINTS.items():
+        timeout = _request_timeout(deadline)
+
         try:
             response = requests.get(
                 url,
                 headers={"AUTH_KEY": api_key},
                 params={"basDd": reference_date.strftime("%Y%m%d")},
-                timeout=API_TIMEOUT,
+                timeout=timeout,
+                allow_redirects=False,
             )
-            response.raise_for_status()
-            payload = response.json()
-
         except requests.RequestException:
             raise RuntimeError(f"KRX {market} API 요청 실패.") from None
 
+        if response.status_code != 200:
+            raise RuntimeError(
+                f"KRX {market} API 응답 오류: HTTP {response.status_code}"
+            )
+
+        try:
+            payload = response.json()
         except ValueError:
             raise ValueError(f"KRX {market} JSON 응답 오류.") from None
 
@@ -194,17 +210,31 @@ def fetch_krx_listings(api_key: str, as_of_date: str) -> list[dict[str, str]]:
             raise ValueError("올바르지 않은 KRX API 응답입니다.")
 
         market_rows = payload.get("OutBlock_1")
-
-        if not isinstance(market_rows, list) or not market_rows:
-            raise ValueError(f"KRX {market} 응답이 비어 있습니다.")
+        if not isinstance(market_rows, list):
+            raise ValueError(f"KRX {market} 응답 구조가 올바르지 않습니다.")
+        if not market_rows:
+            empty_markets.append(market)
+            continue
 
         for row in market_rows:
-            if not isinstance(row, dict):
+            if not isinstance(row, dict) or any(
+                not isinstance(row.get(field), str) for field in FIELD_MAP
+            ):
                 raise ValueError("올바르지 않은 KRX 종목 데이터입니다.")
-
-            if normalize_market(row.get("MKT_TP_NM", "")) != market:
+            if normalize_market(row["MKT_TP_NM"]) != market:
                 raise ValueError("KRX API 요청 시장과 응답 시장이 다릅니다.")
 
         rows.extend(market_rows)
 
-    return normalize_listings(rows, as_of_date)
+    _request_timeout(deadline)
+
+    if len(empty_markets) == len(MARKETS):
+        raise NoListingsAvailableError(
+            f"KRX {as_of_date} 상장 목록이 제공되지 않았습니다."
+        )
+    if empty_markets:
+        raise ValueError("KRX 일부 시장의 상장 목록이 누락되었습니다.")
+
+    listings = normalize_listings(rows, as_of_date)
+    _request_timeout(deadline)
+    return listings

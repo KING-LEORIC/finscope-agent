@@ -45,7 +45,6 @@ def test_load_krx_csv():
         "par_value": "500",
         "listed_shares": "1000000",
     }
-
     assert rows[1]["stock_code"] == "0068Y0"
     assert rows[4]["market"] == "KOSDAQ"
     assert sum(r["market"] == "KOSPI" for r in rows) == 3
@@ -113,10 +112,11 @@ def test_rejects_invalid_as_of_date(as_of_date):
 def mock_api(monkeypatch, kospi, kosdaq):
     """시장별 KRX API 응답을 재현한다."""
 
-    def mock_get(url, *, headers, params, timeout):
+    def mock_get(url, *, headers, params, timeout, allow_redirects):
         assert headers["AUTH_KEY"] == "test-key"
         assert params["basDd"] == "20261204"
-        assert timeout > 0
+        assert 0 < timeout <= 10
+        assert allow_redirects is False
 
         if url.endswith("/stk_isu_base_info"):
             payload = kospi
@@ -125,7 +125,7 @@ def mock_api(monkeypatch, kospi, kosdaq):
         else:
             pytest.fail("잘못된 KRX API endpoint")
 
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: payload)
+        return SimpleNamespace(status_code=200, json=lambda: payload)
 
     monkeypatch.setattr(krx_loader.requests, "get", mock_get)
 
@@ -133,7 +133,6 @@ def mock_api(monkeypatch, kospi, kosdaq):
 def test_fetch_krx_listings(monkeypatch, raw_rows):
     kospi = [r for r in raw_rows if r["MKT_TP_NM"] == "KOSPI"]
     kosdaq = [r for r in raw_rows if r["MKT_TP_NM"] != "KOSPI"]
-
     mock_api(monkeypatch, {"OutBlock_1": kospi}, {"OutBlock_1": kosdaq})
 
     rows = krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
@@ -148,19 +147,126 @@ def test_fetch_krx_listings(monkeypatch, raw_rows):
 )
 def test_rejects_invalid_api_response(monkeypatch, raw_rows, payload):
     kospi = [r for r in raw_rows if r["MKT_TP_NM"] == "KOSPI"]
-
     mock_api(monkeypatch, {"OutBlock_1": kospi}, payload)
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+    assert not isinstance(error.value, krx_loader.NoListingsAvailableError)
 
 
 def test_rejects_api_market_mismatch(monkeypatch, raw_rows):
     kospi = [r for r in raw_rows if r["MKT_TP_NM"] == "KOSPI"]
     kosdaq = [r for r in raw_rows if r["MKT_TP_NM"] != "KOSPI"]
     kosdaq[0]["MKT_TP_NM"] = "KOSPI"
-
     mock_api(monkeypatch, {"OutBlock_1": kospi}, {"OutBlock_1": kosdaq})
 
     with pytest.raises(ValueError):
         krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+
+def test_both_markets_unavailable(monkeypatch):
+    mock_api(monkeypatch, {"OutBlock_1": []}, {"OutBlock_1": []})
+
+    with pytest.raises(krx_loader.NoListingsAvailableError):
+        krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+
+def test_first_market_unavailable(monkeypatch, raw_rows):
+    kosdaq = [r for r in raw_rows if r["MKT_TP_NM"] != "KOSPI"]
+    mock_api(monkeypatch, {"OutBlock_1": []}, {"OutBlock_1": kosdaq})
+
+    with pytest.raises(ValueError) as error:
+        krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+    assert not isinstance(error.value, krx_loader.NoListingsAvailableError)
+
+
+@pytest.mark.parametrize("status", [401, 403, 302, 500])
+def test_rejects_http_error(monkeypatch, status):
+    calls = []
+
+    def mock_get(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=status)
+
+    monkeypatch.setattr(krx_loader.requests, "get", mock_get)
+
+    with pytest.raises(RuntimeError, match=f"HTTP {status}") as error:
+        krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+    assert len(calls) == 1
+    assert "test-key" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        krx_loader.requests.exceptions.Timeout,
+        krx_loader.requests.exceptions.ConnectionError,
+    ],
+)
+def test_rejects_request_error(monkeypatch, exception):
+    def mock_get(*args, **kwargs):
+        raise exception("test-key")
+
+    monkeypatch.setattr(krx_loader.requests, "get", mock_get)
+
+    with pytest.raises(RuntimeError) as error:
+        krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+    assert "test-key" not in str(error.value)
+
+
+def test_rejects_invalid_json(monkeypatch):
+    def invalid_json():
+        raise ValueError("invalid JSON")
+
+    def mock_get(*args, **kwargs):
+        return SimpleNamespace(status_code=200, json=invalid_json)
+
+    monkeypatch.setattr(krx_loader.requests, "get", mock_get)
+
+    with pytest.raises(ValueError, match="JSON"):
+        krx_loader.fetch_krx_listings("test-key", AS_OF_DATE)
+
+
+@pytest.mark.parametrize("elapsed", [2, 4])
+def test_request_deadline(monkeypatch, raw_rows, elapsed):
+    clock = [100.0]
+    timeouts = []
+    monkeypatch.setattr(krx_loader, "monotonic", lambda: clock[0])
+
+    def mock_get(url, *, timeout, **kwargs):
+        timeouts.append(timeout)
+        clock[0] += elapsed
+        market = "KOSPI" if url.endswith("/stk_isu_base_info") else "KOSDAQ"
+        rows = [
+            row
+            for row in raw_rows
+            if krx_loader.normalize_market(row["MKT_TP_NM"]) == market
+        ]
+        return SimpleNamespace(status_code=200, json=lambda: {"OutBlock_1": rows})
+
+    monkeypatch.setattr(krx_loader.requests, "get", mock_get)
+
+    if elapsed == 2:
+        rows = krx_loader.fetch_krx_listings("test-key", AS_OF_DATE, deadline=106.0)
+        assert len(rows) == 6
+    else:
+        with pytest.raises(TimeoutError):
+            krx_loader.fetch_krx_listings("test-key", AS_OF_DATE, deadline=106.0)
+
+    assert timeouts == [6.0, 6.0 - elapsed]
+
+
+def test_expired_deadline(monkeypatch):
+    monkeypatch.setattr(krx_loader, "monotonic", lambda: 100.0)
+
+    def mock_get(*args, **kwargs):
+        pytest.fail("시간 예산 소진 후 API를 호출했습니다.")
+
+    monkeypatch.setattr(krx_loader.requests, "get", mock_get)
+
+    with pytest.raises(TimeoutError):
+        krx_loader.fetch_krx_listings("test-key", AS_OF_DATE, deadline=100.0)
