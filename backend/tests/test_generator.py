@@ -100,6 +100,81 @@ def test_generate_combines_multiple_verified_sentences_in_one_section(report_fac
     )
 
 
+_CAUSE_QUESTION = (
+    "당기 매출액을 알려줘. 원자재 가격 상승이 원인이었다고 단정할 수 있어?"
+)
+_CAUSE_LIMITATION = "제공된 재무제표로 외부 원인은 확인할 수 없습니다."
+
+
+@pytest.mark.parametrize("include_revenue_sentence", [True, False])
+def test_generate_cause_limitation_does_not_replace_financial_evidence(
+    report_facts, include_revenue_sentence
+):
+    """허용된 한계 안내는 유지하고 근거 문장 없이 안내만 인용하면 대체한다."""
+    llm = Mock(spec=LLMClient)
+
+    def complete(messages, _schema, _deadline):
+        revenue = _find_fact(messages, "revenue")
+        payload = _response(revenue)
+        section = payload["sections"][0]
+        section["text"] = (
+            f"{section['text']} {_CAUSE_LIMITATION}"
+            if include_revenue_sentence
+            else _CAUSE_LIMITATION
+        )
+        payload["summary"] = _CAUSE_LIMITATION
+        return payload
+
+    llm.complete_json.side_effect = complete
+    result = DefaultReportGenerator(llm).generate(
+        report_facts, _CAUSE_QUESTION, "current", monotonic() + 10
+    )
+
+    assert result.mode == ("llm" if include_revenue_sentence else "fallback")
+    assert len(result.sections) == 1
+    assert result.sections[0].evidence_ids == ("mock-00000001-revenue-current",)
+    assert _CAUSE_LIMITATION in result.sections[0].text
+
+
+def test_generate_replaces_external_cause_with_focused_revenue_fallback(report_facts):
+    """외부 원인 단정을 버리고 요청한 당기 매출과 원본 근거만 돌려준다."""
+    llm = Mock(spec=LLMClient)
+
+    def complete(messages, _schema, _deadline):
+        payload = _response(_find_fact(messages, "revenue"))
+        payload["sections"][0]["text"] += " 원자재 가격 상승 때문입니다."
+        return payload
+
+    llm.complete_json.side_effect = complete
+    result = DefaultReportGenerator(llm).generate(
+        report_facts, _CAUSE_QUESTION, "current", monotonic() + 10
+    )
+
+    assert result.mode == "fallback"
+    assert len(result.sections) == 1
+    assert result.sections[0].evidence_ids == ("mock-00000001-revenue-current",)
+    assert "당기 매출액" in result.sections[0].text
+    assert _CAUSE_LIMITATION in result.sections[0].text
+    assert "원자재" not in result.sections[0].text
+    assert "TREND_ALL_PERIODS" not in result.warnings
+
+
+def test_fallback_distinguishes_operating_income_from_margin(report_facts):
+    """영업이익률 질문에는 개별 영업이익·추세 문장을 섞지 않는다."""
+    result = DefaultReportGenerator(None).generate(
+        report_facts, "당기 영업이익률만 알려줘", "current", monotonic() + 10
+    )
+
+    assert result.mode == "fallback"
+    assert len(result.sections) == 1
+    assert "당기 영업이익률" in result.sections[0].text
+    assert result.sections[0].text.count("입니다.") == 1
+    assert result.sections[0].evidence_ids == (
+        "mock-00000001-operating_income-current",
+        "mock-00000001-revenue-current",
+    )
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -112,6 +187,7 @@ def test_generate_combines_multiple_verified_sentences_in_one_section(report_fac
         "wrong_company",
         "wrong_period",
         "unlinked_summary",
+        "out_of_scope",
         "unsupported_title",
         "empty_sections",
     ],
@@ -143,6 +219,9 @@ def test_generate_falls_back_when_output_assertions_do_not_match(report_facts, c
             section["text"] = fact["sentence"].replace("당기", "전기")
         elif change == "unlinked_summary":
             payload["summary"] = other["sentence"]
+        elif change == "out_of_scope":
+            section["text"] += f" {other['sentence']}"
+            section["fact_ids"].append(other["fact_id"])
         elif change == "unsupported_title":
             section["title"] = "매수 추천"
         else:
