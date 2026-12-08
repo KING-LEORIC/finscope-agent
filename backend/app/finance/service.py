@@ -1,14 +1,17 @@
-"""기업 재무 상세와 탐색을 제공하는 내부 서비스."""
+"""기업 재무 상세, 탐색, 비교를 제공하는 내부 서비스."""
 
 from threading import Lock
 
 from app.core.internal_models import (
+    CompareRequest,
+    CompareResult,
     DetailResult,
     ScreenIndex,
     SearchRequest,
     SearchResult,
 )
 from app.core.protocols import DataRepository
+from app.finance.comparison import compare_financials
 from app.finance.screening import build_detail, build_index, search
 
 
@@ -18,6 +21,7 @@ class FinanceService:
     def __init__(
         self, repository: DataRepository, screen_index: ScreenIndex | None = None
     ) -> None:
+        """데이터 저장소와 기동 시 미리 계산한 검색 인덱스를 받는다."""
         self._repository = repository
         self._screen_index = screen_index
         self._index_lock = Lock()
@@ -34,3 +38,7 @@ class FinanceService:
                 self._screen_index = build_index(self._repository)
             index = self._screen_index
         return search(index, request)
+
+    def compare(self, request: CompareRequest) -> CompareResult:
+        """기업 상세 조회를 재사용해 동일 기준 기업들의 재무 차이를 반환한다."""
+        return compare_financials(request, self.detail)
