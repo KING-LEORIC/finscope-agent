@@ -4,11 +4,11 @@ import { Link } from 'react-router-dom';
 import type { Key, Period, SearchRow, Series, Sort } from '../api/types';
 // 특정 키·기간 값 및 차트 좌표 변환 헬퍼 참조 목적
 import { chartPoints, findValue } from '../api/client';
-// 정밀 문자열 포맷 및 N/A 사유 참조 목적
-import { formatStatusReason, formatValue } from '../utils/formatters';
+// 정밀 문자열 포맷, 단위 타입 및 N/A 사유 참조 목적
+import { type DisplayScale, formatStatusReason, formatValue } from '../utils/formatters';
 
 /**
- * 기업 이니셜 배지, 3기간 인라인 SVG 스파크라인, 상태 컬러 수치 및 근거 버튼을 제공하는 고도화된 재무 테이블
+ * 기업 이니셜 배지, 3기간 스파크라인, 천 단위 콤마·단위 표시 및 원문 툴팁을 제공하는 재무 테이블
  */
 
 type FinanceTableProps = {
@@ -16,6 +16,7 @@ type FinanceTableProps = {
   period: Period;
   selectedCodes: string[];
   sort?: Sort;
+  scale?: DisplayScale;
   activePreviewCode?: string;
   onToggleSelect: (corpCode: string) => void;
   onSortChange?: (key: Sort['key']) => void;
@@ -75,7 +76,7 @@ function metricTone(key: Key, rawValue: string | null | undefined): string {
   const n = Number(rawValue);
   if (!Number.isFinite(n)) return '';
   if (key === 'operating_margin' || key === 'roe') {
-    if (n >= 15) return 'text-emerald-600 dark:text-emerald-400';
+    if (n >= 15) return 'text-emerald-600';
     if (n < 0) return 'text-rose-600';
   }
   if (key === 'debt_ratio') {
@@ -86,13 +87,14 @@ function metricTone(key: Key, rawValue: string | null | undefined): string {
 }
 
 /**
- * 서버 정렬·스파크라인·컬러 인디케이터·근거 버튼을 포함한 반응형 재무 테이블 렌더링
+ * 서버 정렬·스파크라인·컬러 인디케이터·단위 표시·근거 버튼을 포함한 반응형 재무 테이블 렌더링
  */
 export function FinanceTable({
   rows,
   period,
   selectedCodes,
   sort,
+  scale = 'base',
   activePreviewCode,
   onToggleSelect,
   onSortChange,
@@ -191,14 +193,16 @@ export function FinanceTable({
 
                 {COLUMNS.map((col) => {
                   const val = findValue(row.values, col.key, period);
-                  const text = formatValue(val);
+                  const text = formatValue(val, scale);
                   const reason = formatStatusReason(val);
                   const tone = metricTone(col.key, val?.value);
+                  const rawTooltip = val?.status === 'OK' && val.value !== null ? `원문: ${val.value} ${val.unit}` : undefined;
 
                   return (
                     <td key={col.key} className="px-3 py-3.5 text-right">
                       <div className="flex flex-col items-end">
                         <span
+                          title={rawTooltip}
                           className={`fs-num font-mono font-semibold ${
                             text === 'N/A' ? 'fs-muted opacity-60' : tone
                           }`}
@@ -236,5 +240,5 @@ export function FinanceTable({
 }
 
 /**
- * 기업 이니셜 배지, 3기간 스파크라인, 상태별 컬러 강조 및 터미널 행 프리뷰 콜백을 통합한 재무 테이블
+ * 단위 변환 표시 시에도 title 툴팁으로 원문 수치를 즉시 확인할 수 있도록 설계한 재무 테이블
  */
