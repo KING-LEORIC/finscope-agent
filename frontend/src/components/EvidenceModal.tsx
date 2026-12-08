@@ -7,12 +7,13 @@ import { apiClient, HttpError } from '../api/client';
 // 근거 응답 타입 참조 목적
 // - Evidence : 원문 금액, 원본 행 번호, 공시번호, 계정 ID 타입 보장
 import type { Evidence } from '../api/types';
-// 기수 라벨 포맷터 참조 목적
+// 기수 라벨 및 단위 미검증 안내 상수 참조 목적
+// - UNVERIFIED_SCALE_NOTICE : 근거 모달에도 동일한 단위 미검증 고지 노출
 // - formatPeriodLabel : 기수명 공란 시 기본 슬롯명 보완
-import { formatPeriodLabel } from '../utils/formatters';
+import { UNVERIFIED_SCALE_NOTICE, formatPeriodLabel } from '../utils/formatters';
 
 /**
- * 복수 evidence_ids를 독립적으로 조회해 일부가 실패해도 성공한 원문 근거를 유지 표시하는 필수 근거 모달
+ * 복수 evidence_ids를 독립적으로 조회해 일부가 실패해도 성공한 원문 근거와 단위 경고를 유지 표시하는 모달
  */
 
 type EvidenceItemState =
@@ -88,7 +89,7 @@ export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProp
       onClick={onClose}
     >
       <div
-        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl"
+        className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl text-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-200 pb-3">
@@ -104,6 +105,10 @@ export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProp
             닫기
           </button>
         </div>
+
+        <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
+          {UNVERIFIED_SCALE_NOTICE}
+        </p>
 
         <div className="mt-4 space-y-3">
           {loading && (
@@ -147,5 +152,5 @@ export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProp
 }
 
 /**
- * Promise.allSettled를 사용해 복수 근거 중 일부 조회가 실패하더라도 나머지 원문 출처를 유실 없이 노출하는 모달
+ * 복수 근거 독립 조회와 v7.3 단위 미검증 안내를 모달 내부에서 일관되게 제공하는 컴포넌트
  */
