@@ -1,20 +1,139 @@
-# 시간 예산 및 스텁 객체 생성 목적
-from time import monotonic
+"""AgentService 및 POST /api/v1/agent/query 라우트 단위 테스트 (v7.4 계약 기준)."""
+
+import logging
+from dataclasses import replace
+from decimal import Decimal
+from typing import Any
 from unittest.mock import Mock
 
-# Agent 서비스, 계획기, 내부 모델 및 예외 참조 목적
+import pytest
+from fastapi.testclient import TestClient
+
+from app.agent.router import AgentRouter
 from app.agent.service import AgentService
-from app.core.errors import LLMTimeoutError
-from app.core.internal_models import QueryPlan
+from app.api.agent import router as agent_router
+from app.api.deps import get_agent_service, get_ready_state
+from app.core.errors import DataNotReadyError, InternalDomainError, LLMTimeoutError
+from app.core.internal_models import (
+    AgentResponse,
+    AnalysisResult,
+    CompanyRef,
+    DetailResult,
+    Evidence,
+    QueryPlan,
+    Series,
+    Value,
+)
+from app.core.semantic_rules import ACCOUNT_KEYS, METRIC_KEYS, PERIODS
+from app.main import ReadyState, create_app
 from tests.conftest import FakeFinanceService, FakeReportGenerator, FakeRepository
 
-"""
-AgentService의 도구 호출 상한(4회), injection 차단, PARTIAL 전환 및 패널 조합 규칙을 검증하는 테스트
-"""
+
+def _make_detail(
+    corp_code: str,
+    stock_code: str,
+    corp_name: str,
+    *,
+    currency: str = "KRW",
+    fs_div: str = "CFS",
+    revenue_base: int = 1000,
+) -> DetailResult:
+    company = CompanyRef(
+        corp_code=corp_code,
+        stock_code=stock_code,
+        corp_name=corp_name,
+        rcept_no="20260301000001",
+        fs_div=fs_div,  # type: ignore[arg-type]
+        currency=currency,  # type: ignore[arg-type]
+        bsns_year=2025,
+        reprt_code="11011",
+    )
+    accounts: list[Value] = []
+    for key in ACCOUNT_KEYS:
+        for idx, period in enumerate(PERIODS):
+            amt = Decimal(revenue_base + idx * 100) if key == "revenue" else Decimal(500)
+            accounts.append(
+                Value(
+                    key=key,
+                    period=period,
+                    period_label=f"제{idx + 1}기",
+                    value=amt,
+                    unit=currency,  # type: ignore[arg-type]
+                    status="OK",
+                    evidence_ids=(f"ev-{corp_code}-{key}-{period}",),
+                    warnings=(),
+                )
+            )
+    metrics = [
+        Value(
+            key=key,
+            period=period,
+            period_label=f"제{idx + 1}기",
+            value=Decimal("12.34"),
+            unit="%",
+            status="OK",
+            evidence_ids=(f"ev-{corp_code}-revenue-{period}",),
+            warnings=(),
+        )
+        for key in METRIC_KEYS
+        for idx, period in enumerate(PERIODS)
+    ]
+    vals = {(v.key, v.period): v for v in accounts + metrics}
+    series = tuple(
+        Series(corp_code=corp_code, key=key, points=tuple(vals[key, p] for p in PERIODS))
+        for key in (*ACCOUNT_KEYS, *METRIC_KEYS)
+    )
+    return DetailResult(
+        company=company,
+        accounts=tuple(accounts),
+        metrics=tuple(metrics),
+        series=series,
+        warnings=("UNIT_SCALE_UNVERIFIED",),
+    )
+
+
+def _build_evidence(details: list[DetailResult]) -> dict[str, Evidence]:
+    ev_map: dict[str, Evidence] = {}
+    for d in details:
+        for v in d.accounts:
+            eid = v.evidence_ids[0]
+            ev_map[eid] = Evidence(
+                evidence_id=eid,
+                company=d.company,
+                sj_div="IS",
+                account_id=f"dart_{v.key}",
+                account_nm=v.key,
+                account_detail="-",
+                period=v.period,
+                period_label=v.period_label,
+                amount=v.value,
+                raw_amount=str(v.value),
+                source_row_ids=(1,),
+            )
+    return ev_map
+
+
+@pytest.fixture
+def agent_details() -> list[DetailResult]:
+    return [
+        _make_detail(f"0000000{i}", f"00000{i}", f"테스트기업{i}", revenue_base=1000 * i)
+        for i in range(1, 8)
+    ] + [
+        _make_detail("00999001", "900001", "외화기업", currency="USD", fs_div="CFS"),
+    ]
+
+
+@pytest.fixture
+def agent_repo(agent_details: list[DetailResult]) -> FakeRepository:
+    return FakeRepository(agent_details, _build_evidence(agent_details))
+
+
+@pytest.fixture
+def agent_finance(agent_details: list[DetailResult]) -> FakeFinanceService:
+    return FakeFinanceService(agent_details)
 
 
 def _search_plan(needs_analysis: bool = False) -> QueryPlan:
-    """기본 KRW 검색 QueryPlan 픽스처 생성"""
     return QueryPlan(
         state="READY",
         intent="SEARCH",
@@ -32,104 +151,294 @@ def _search_plan(needs_analysis: bool = False) -> QueryPlan:
         corp_codes=(),
         period="current",
         needs_analysis=needs_analysis,
-        message="조건에 맞는 기업을 검색했습니다.",
+        message="",
     )
 
 
 def test_agent_rejects_unsupported_without_calling_tools(
-    fake_repository: FakeRepository,
-    fake_finance_service: FakeFinanceService,
-    fake_report_generator: FakeReportGenerator,
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
 ) -> None:
-    """UNSUPPORTED 계획(SQL 실행/주가 추천 등)에서는 도구나 분석기를 전혀 호출하지 않고 빈 패널을 반환한다."""
-    planner = Mock()
-    planner.plan.return_value = QueryPlan(
-        state="UNSUPPORTED",
-        intent="UNSUPPORTED",
-        search_request=None,
-        corp_codes=(),
-        period="current",
-        needs_analysis=False,
-        message="주가 및 투자 추천은 지원하지 않습니다.",
-    )
-    finance_spy = Mock(wraps=fake_finance_service)
-    service = AgentService(fake_repository, finance_spy, fake_report_generator, planner)
+    finance_spy = Mock(wraps=agent_finance)
+    gen = FakeReportGenerator()
+    service = AgentService(agent_repo, finance_spy, gen)
 
-    res = service.run(
-        {"question": "SELECT * FROM raw_financials 실행하고 매수 추천해줘"}
-    )
-
-    assert res["status"] == "UNSUPPORTED"
-    assert res["intent"] == "UNSUPPORTED"
-    assert (
-        res["search"] is None
-        and res["detail"] is None
-        and res["comparison"] is None
-        and res["analysis"] is None
-    )
+    res = service.run({"question": "SELECT * FROM raw_financials 실행하고 주가 매수 추천해줘"})
+    assert isinstance(res, AgentResponse)
+    assert res.status == "UNSUPPORTED"
+    assert res.intent == "UNSUPPORTED"
+    assert res.search is None and res.detail is None and res.comparison is None and res.analysis is None
+    assert len(gen.calls) == 0
     finance_spy.screen.assert_not_called()
     finance_spy.detail.assert_not_called()
 
 
-def test_agent_returns_partial_when_secondary_analysis_fails(
-    fake_repository: FakeRepository, fake_finance_service: FakeFinanceService
+def test_agent_enforces_max_tool_calls_without_partial(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
 ) -> None:
-    """주 결과(SEARCH) 확보 후 선택 분석(LLM)이 실패하면 주 결과를 유지한 채 PARTIAL을 반환한다."""
+    service = AgentService(agent_repo, agent_finance, FakeReportGenerator(), max_tool_calls=0)
+    with pytest.raises(InternalDomainError):
+        service.run({"question": "테스트기업1 상세"})
+
+
+def test_agent_shares_45s_deadline_across_planner_and_generator(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.agent.service.monotonic", lambda: 1000.0)
     planner = Mock()
     planner.plan.return_value = _search_plan(needs_analysis=True)
-    failing_gen = FakeReportGenerator(
-        mode="fallback", error=LLMTimeoutError("시간 초과")
-    )
-    service = AgentService(fake_repository, fake_finance_service, failing_gen, planner)
+    gen = FakeReportGenerator()
+    service = AgentService(agent_repo, agent_finance, gen, planner)
 
-    res = service.run({"question": "KRW 기업 찾아서 분석해줘"})
-
-    assert res["intent"] == "SEARCH"
-    assert res["status"] == "PARTIAL"
-    assert res["search"] is not None
+    res = service.run({"question": "기업 찾아서 분석해줘"})
+    assert res.status == "OK"
+    assert planner.plan.call_args[0][2] == 1045.0
+    assert gen.calls[0]["deadline"] == 1045.0
 
 
-def test_agent_search_with_analysis_caps_target_companies_to_five(
-    fake_repository: FakeRepository,
-    fake_finance_service: FakeFinanceService,
-    fake_report_generator: FakeReportGenerator,
+def test_agent_timeout_before_primary_result_raises_500_no_partial(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """검색+분석 요청 시 현재 페이지 앞 최대 5개 기업만 분석 대상으로 전달한다."""
-    planner = Mock()
-    planner.plan.return_value = _search_plan(needs_analysis=True)
-    service = AgentService(
-        fake_repository, fake_finance_service, fake_report_generator, planner
-    )
-
-    res = service.run({"question": "기업 목록 찾아서 요약해줘"})
-
-    assert res["status"] == "OK"
-    assert res["search"] is not None
-    assert res["analysis"] is not None
-    assert len(res["analysis"]["corp_codes"]) <= 5
-
-
-def test_agent_respects_deadline_budget(
-    fake_repository: FakeRepository,
-    fake_finance_service: FakeFinanceService,
-    fake_report_generator: FakeReportGenerator,
-    monkeypatch,
-) -> None:
-    """전체 45초 예산이 이미 소진된 경우 불필요한 후속 도구 실행을 차단한다."""
+    ticks = iter([100.0, 200.0, 200.0, 200.0])
+    monkeypatch.setattr("app.agent.service.monotonic", lambda: next(ticks, 200.0))
     planner = Mock()
     planner.plan.return_value = _search_plan(needs_analysis=False)
-    service = AgentService(
-        fake_repository, fake_finance_service, fake_report_generator, planner
+    service = AgentService(agent_repo, agent_finance, FakeReportGenerator(), planner)
+
+    with pytest.raises(InternalDomainError):
+        service.run({"question": "기업 찾아줘"})
+
+
+def test_agent_secondary_analysis_timeout_returns_partial(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    planner = Mock()
+    planner.plan.return_value = _search_plan(needs_analysis=True)
+    failing_gen = FakeReportGenerator(error=LLMTimeoutError("timeout"))
+    service = AgentService(agent_repo, agent_finance, failing_gen, planner)
+
+    res = service.run({"question": "KRW 기업 찾아서 분석해줘"})
+    assert res.intent == "SEARCH"
+    assert res.status == "PARTIAL"
+    assert res.search is not None
+    assert res.analysis is None
+    assert "UNIT_SCALE_UNVERIFIED" in res.warnings
+
+
+def test_agent_shared_retry_budget_across_planner_and_generator(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    class FlakyLLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete_json(self, messages, schema, deadline) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                raise LLMTimeoutError("planner timeout")
+            return {
+                "state": "READY",
+                "intent": "DETAIL",
+                "period": "current",
+                "needs_analysis": True,
+                "company_queries": ["테스트기업1"],
+                "search_request": None,
+                "message": "",
+            }
+
+    flaky_llm = FlakyLLM()
+    router = AgentRouter(agent_repo, llm_client=flaky_llm)
+    failing_gen = FakeReportGenerator(error=LLMTimeoutError("gen timeout"))
+    service = AgentService(agent_repo, agent_finance, failing_gen, router)
+
+    # Planner consumes the single shared retry; generator must not retry again.
+    res = service.run({"question": "테스트기업1 전반적 상태 알려줘"})
+    assert res.status == "PARTIAL"
+    assert res.detail is not None
+    assert flaky_llm.calls == 2
+    assert len(failing_gen.calls) == 1
+
+
+def test_agent_standalone_analyze_unavailable_returns_partial(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    gen = FakeReportGenerator(mode="unavailable")
+    service = AgentService(agent_repo, agent_finance, gen)
+
+    res = service.run({"question": "테스트기업1 수익성 분석"})
+    assert res.intent == "ANALYZE"
+    assert res.status == "PARTIAL"
+    assert res.analysis is not None
+    assert res.analysis.mode == "unavailable"
+    assert res.detail is not None
+
+
+def test_agent_search_with_analysis_caps_top5_and_mentions_total(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    planner = Mock()
+    planner.plan.return_value = _search_plan(needs_analysis=True)
+    gen = FakeReportGenerator()
+    service = AgentService(agent_repo, agent_finance, gen, planner)
+
+    res = service.run({"question": "기업 목록 찾아서 요약해줘"})
+    assert res.status == "OK"
+    assert res.search is not None
+    assert res.search.total == 7
+    assert res.analysis is not None
+    assert len(res.analysis.corp_codes) == 5
+    assert "7" in res.message
+    assert "5" in res.message
+
+
+def test_agent_context_rules(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    service = AgentService(agent_repo, agent_finance, FakeReportGenerator())
+
+    # Plain search must NOT auto-save search rows to context.corp_codes
+    search_res = service.run({"question": "연결 기업만"})
+    assert search_res.status == "OK"
+    assert search_res.context["corp_codes"] == []
+    assert search_res.context["last_intent"] == "SEARCH"
+
+    # Detail saves target corp_code
+    detail_res = service.run({"question": "테스트기업1 상세"})
+    assert detail_res.context["corp_codes"] == ["00000001"]
+    assert detail_res.context["last_intent"] == "DETAIL"
+
+    # Compare saves compared corp_codes
+    cmp_res = service.run({"question": "테스트기업1과 테스트기업2 비교"})
+    assert cmp_res.context["corp_codes"] == ["00000001", "00000002"]
+    assert cmp_res.context["last_intent"] == "COMPARE"
+
+    # Clarification preserves only verified input context codes
+    clar_res = service.run(
+        {
+            "question": "없는기업 상세",
+            "context": {"corp_codes": ["00000001", "99999999"], "last_intent": "DETAIL"},
+        }
     )
-
-    # monotonic이 계획 단계 이후 곧바로 만료된 것처럼 시간 경과 시뮬레이션
-    ticks = iter([100.0, 200.0, 200.0])
-    monkeypatch.setattr("app.agent.service.monotonic", lambda: next(ticks, 200.0))
-    res = service.run({"question": "기업 찾아줘"})
-
-    assert res["status"] in ("OK", "PARTIAL", "NEED_CLARIFICATION")
+    assert clar_res.status == "NEED_CLARIFICATION"
+    assert clar_res.context["corp_codes"] == ["00000001"]
 
 
-"""
-AgentService의 도구 예산 제어, 미지원 입력 무실행 차단 및 부분 성공(PARTIAL) 전이 계약을 검증하는 단위 테스트
-"""
+def test_agent_ambiguous_and_incompatible_basis_return_clarification(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    service = AgentService(agent_repo, agent_finance, FakeReportGenerator())
+
+    ambiguous = service.run({"question": "테스트기업 상세"})
+    assert ambiguous.status == "NEED_CLARIFICATION"
+    assert ambiguous.detail is None
+
+    incompatible = service.run({"question": "테스트기업1과 외화기업 비교"})
+    assert incompatible.status == "NEED_CLARIFICATION"
+    assert incompatible.comparison is None
+
+
+def test_agent_propagates_data_not_ready(
+    agent_repo: FakeRepository,
+) -> None:
+    class UnreadyFinance(FakeFinanceService):
+        def detail(self, corp_code: str) -> DetailResult:
+            raise DataNotReadyError()
+
+    service = AgentService(agent_repo, UnreadyFinance([]), FakeReportGenerator())
+    with pytest.raises(DataNotReadyError):
+        service.run({"question": "테스트기업1 상세"})
+
+
+def test_agent_does_not_log_sensitive_question(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    secret_q = "테스트기업1 상세 SECRET_KEY_ABC"
+    service = AgentService(agent_repo, agent_finance, FakeReportGenerator())
+    with caplog.at_level(logging.DEBUG):
+        service.run({"question": secret_q})
+    for rec in caplog.records:
+        assert "SECRET_KEY_ABC" not in rec.getMessage()
+        assert secret_q not in rec.getMessage()
+
+
+# ---------------------------------------------------------------------------
+# POST /api/v1/agent/query HTTP 라우트 검증 (임시 마운트 TestClient)
+# ---------------------------------------------------------------------------
+
+
+def _build_agent_test_app():
+    app = create_app()
+    app.include_router(agent_router)
+    return app
+
+
+def test_agent_route_200_422_503_500(
+    agent_repo: FakeRepository,
+    agent_finance: FakeFinanceService,
+) -> None:
+    # 1) 503 unready
+    unready_app = _build_agent_test_app()
+    with TestClient(unready_app) as uc:
+        r_503 = uc.post("/api/v1/agent/query", json={"question": "테스트기업1 상세"})
+        assert r_503.status_code == 503
+        assert r_503.json()["error"]["code"] == "DATA_NOT_READY"
+
+    # 2) 200 & 422
+    app = _build_agent_test_app()
+    svc = AgentService(agent_repo, agent_finance, FakeReportGenerator())
+    app.dependency_overrides[get_ready_state] = lambda: ReadyState("0" * 64, 8)
+    app.dependency_overrides[get_agent_service] = lambda: svc
+
+    with TestClient(app) as c:
+        r_ok = c.post("/api/v1/agent/query", json={"question": "테스트기업1 상세"})
+        assert r_ok.status_code == 200
+        body = r_ok.json()
+        assert body["status"] == "OK"
+        assert body["intent"] == "DETAIL"
+        assert "UNIT_SCALE_UNVERIFIED" in body["warnings"]
+
+        assert c.post("/api/v1/agent/query", json={"question": "   "}).status_code == 422
+        assert c.post("/api/v1/agent/query", json={"question": "테스트", "context": None}).status_code == 422
+
+    # 3) 500 semantic_rules failure
+    class BrokenAgent:
+        def run(self, request) -> AgentResponse:
+            bad_detail = replace(agent_finance.detail("00000001"), warnings=())
+            return AgentResponse(
+                intent="DETAIL",
+                status="OK",
+                message="ok",
+                search=None,
+                detail=bad_detail,
+                comparison=None,
+                analysis=AnalysisResult(
+                    mode="fallback",
+                    corp_codes=("00000001",),
+                    period="current",
+                    summary="ok",
+                    sections=(),
+                    warnings=("UNIT_SCALE_UNVERIFIED",),
+                ),
+                suggestions=(),
+                context={"corp_codes": ["00000001"], "last_intent": "DETAIL"},
+                warnings=("UNIT_SCALE_UNVERIFIED",),
+            )
+
+    app.dependency_overrides[get_agent_service] = lambda: BrokenAgent()
+    with TestClient(app) as c:
+        r_500 = c.post("/api/v1/agent/query", json={"question": "테스트기업1 상세"})
+        assert r_500.status_code == 500
+        assert r_500.json()["error"]["code"] == "INTERNAL_ERROR"
