@@ -4865,7 +4865,8 @@
       }
     ],
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ],
     "corp_codes": [
       "00000001"
@@ -5816,7 +5817,8 @@
       "last_intent": "SEARCH"
     },
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ]
   },
   "evidence_by_id": {
@@ -10491,7 +10493,8 @@
       "last_intent": "DETAIL"
     },
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ]
   },
   "agent_compare_response": {
@@ -13178,7 +13181,8 @@
       "last_intent": "COMPARE"
     },
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ]
   },
   "agent_analyze_response": {
@@ -14432,7 +14436,8 @@
         }
       ],
       "warnings": [
-        "MOCK_DATA"
+        "MOCK_DATA",
+        "UNIT_SCALE_UNVERIFIED"
       ],
       "corp_codes": [
         "00000001"
@@ -14449,7 +14454,8 @@
       "last_intent": "ANALYZE"
     },
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ]
   },
   "analysis_unavailable_response": {
@@ -15725,7 +15731,8 @@
     },
     "warnings": [
       "LLM_UNAVAILABLE",
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ]
   },
   "search_out_of_range_response": {
@@ -15807,7 +15814,8 @@
       }
     ],
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ],
     "corp_codes": [
       "00000001"
@@ -16761,7 +16769,8 @@
         }
       ],
       "warnings": [
-        "MOCK_DATA"
+        "MOCK_DATA",
+        "UNIT_SCALE_UNVERIFIED"
       ],
       "corp_codes": [
         "00000001"
@@ -16778,7 +16787,8 @@
       "last_intent": "SEARCH"
     },
     "warnings": [
-      "MOCK_DATA"
+      "MOCK_DATA",
+      "UNIT_SCALE_UNVERIFIED"
     ]
   },
   "error_search_422": {
