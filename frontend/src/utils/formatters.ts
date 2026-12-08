@@ -3,7 +3,7 @@
 import type { Currency, Period, Status, Value } from '../api/types';
 
 /**
- * 서버 Decimal 문자열 정밀도를 유지하면서 v7.3 통화·단위(만/억/조) 변환 및 경고 문구를 제공하는 유틸리티
+ * 서버 Decimal 문자열 정밀도를 유지하면서 천 단위 콤마, 만/억/조 단위 변환 및 경고 문구를 제공하는 유틸리티
  */
 
 export type DisplayScale = 'base' | 'man' | 'eok' | 'jo';
@@ -32,7 +32,7 @@ export const PERIOD_LABELS: Record<Period, string> = {
   two_back: '전전기',
 };
 
-// v7.3 명세(05_UI_SPEC.md) 기준 UNIT_SCALE_UNVERIFIED 공식 안내 문구
+// v7.4 명세(05_UI_SPEC.md) 기준 UNIT_SCALE_UNVERIFIED 공식 안내 문구
 export const UNVERIFIED_SCALE_NOTICE = '기본 통화 단위 적용(표본 검증, 전체 단위 미확인)';
 
 /**
@@ -57,7 +57,7 @@ function canonicalDecimal(negative: boolean, whole: string, fraction: string): s
 }
 
 /**
- * BigInt·문자열 연산만으로 금액을 원문 또는 만/억/조 단위로 반올림(HALF_UP) 포맷
+ * BigInt·문자열 연산만으로 금액을 천 단위 콤마 포함 원문 또는 만/억/조 단위로 반올림(HALF_UP) 포맷
  */
 export function formatCurrencyAmount(
   value: string | null,
@@ -81,7 +81,13 @@ export function formatCurrencyAmount(
   }
 
   const [intPart, fracPart] = canonicalDecimal(negative, w, f).split('.');
-  return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fracPart ? '.' + fracPart : '') + SCALE_LABELS[scale] + ' ' + CURRENCY_NAMES[currency];
+  return (
+    intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',') +
+    (fracPart ? '.' + fracPart : '') +
+    SCALE_LABELS[scale] +
+    ' ' +
+    CURRENCY_NAMES[currency]
+  );
 }
 
 /**
@@ -102,13 +108,20 @@ export function toBaseAmount(value: string, scale: DisplayScale = 'base'): strin
 }
 
 /**
- * 서버가 내려준 Decimal 문자열을 JS number로 변환하지 않고 단위와 함께 그대로 포맷
+ * 서버 Decimal 문자열을 %는 그대로, 금액은 선택 단위(기본 천 단위 콤마 원문)로 안전 포맷
  */
-export function formatValue(v: Value | undefined): string {
+export function formatValue(v: Value | undefined, scale: DisplayScale = 'base'): string {
   if (!v || v.status !== 'OK' || v.value === null) {
     return 'N/A';
   }
-  return v.unit === '%' ? `${v.value}%` : `${v.value} ${v.unit}`;
+  if (v.unit === '%') {
+    return `${v.value}%`;
+  }
+  try {
+    return formatCurrencyAmount(v.value, v.unit, scale);
+  } catch {
+    return `${v.value} ${v.unit}`;
+  }
 }
 
 /**
@@ -127,5 +140,5 @@ export function formatPeriodLabel(period: Period, periodLabel?: string | null): 
 }
 
 /**
- * Number 파싱으로 인한 부동소수 오차 없이 문자열·BigInt만으로 통화 단위 표시와 필터 변환을 수행하는 구조
+ * 모든 표·카드 금액을 천 단위 콤마 및 만/억/조 단위로 변환하되 Number() 파싱 없이 정확도를 보존하는 구조
  */
