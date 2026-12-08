@@ -1,5 +1,6 @@
 """검증된 재무 사실로 LLM 보고서 또는 규칙 기반 대체 요약을 만든다."""
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass
 from decimal import Decimal
@@ -23,6 +24,7 @@ from app.core.schemas import format_amount, format_ratio
 from app.core.semantic_rules import UNIT_WARNING
 from app.finance.trends import matches_trend
 from app.llm.prompts import (
+    ANALYSIS_CAUSE_LIMITATION,
     ANALYSIS_NEUTRAL_SUMMARY,
     ANALYSIS_NEUTRAL_TITLE,
     build_analysis_messages,
@@ -46,6 +48,22 @@ _LABELS: dict[Key, str] = {
     "revenue_growth": "매출증가율",
     "roe": "ROE",
 }
+_QUERY_KEYS: dict[str, Key] = {label.casefold(): key for key, label in _LABELS.items()}
+_QUERY_KEYS.update({"매출": "revenue", "순이익": "net_income"})
+# 긴 항목명을 먼저 매칭해 영업이익률을 영업이익으로도 읽는 일을 막는다.
+_KEY_PATTERN = re.compile(
+    "|".join(re.escape(label) for label in sorted(_QUERY_KEYS, key=len, reverse=True))
+)
+_TREND_CUES = (
+    "추세",
+    "전전기부터",
+    "세 기간",
+    "3기간",
+    "증가했",
+    "감소했",
+    "늘었",
+    "줄었",
+)
 _PERIOD_NAMES: dict[Period, str] = {
     "two_back": "전전기",
     "previous": "전기",
@@ -104,7 +122,8 @@ class DefaultReportGenerator:
         )
         if result.comparison is not None and result.comparison.period == period:
             warnings.update(dict.fromkeys(result.comparison.warnings))
-        if not facts:
+        scoped_facts = _question_facts(tuple(facts.values()), question)
+        if not scoped_facts:
             warnings["LLM_UNAVAILABLE"] = None
             return AnalysisResult(
                 "unavailable",
@@ -132,6 +151,10 @@ class DefaultReportGenerator:
                 if monotonic() >= deadline:
                     raise LLMTimeoutError("분석 응답이 요청 기한을 넘겼습니다.")
                 summary, sections, used_facts = _validate_report(payload, schema, facts)
+                if not set(used_facts).issubset(scoped_facts):
+                    raise LLMInvalidOutputError(
+                        "분석 응답에 요청 범위 밖의 사실이 포함되어 있습니다."
+                    )
                 if monotonic() >= deadline:
                     raise LLMTimeoutError("분석 응답 검증이 요청 기한을 넘겼습니다.")
             except LLMError:
@@ -148,9 +171,7 @@ class DefaultReportGenerator:
                 )
 
         warnings["LLM_FALLBACK"] = None
-        sections, used_facts = _fallback_sections(
-            companies, tuple(facts.values()), question
-        )
+        sections, used_facts = _fallback_sections(companies, scoped_facts, question)
         return AnalysisResult(
             "fallback",
             tuple(companies),
@@ -311,20 +332,29 @@ def _validate_report(
         used.update(cited)
 
     summary = payload["summary"].strip()
-    if summary != ANALYSIS_NEUTRAL_SUMMARY and not _referenced_ids(summary, used):
+    if summary not in (
+        ANALYSIS_NEUTRAL_SUMMARY,
+        ANALYSIS_CAUSE_LIMITATION,
+    ) and not _referenced_ids(summary, used):
         raise LLMInvalidOutputError("분석 요약에 근거가 없습니다.")
     return summary, tuple(sections), tuple(used.values())
 
 
 def _referenced_ids(text: str, allowed: dict[str, _Fact]) -> set[str]:
     """서버 문장 전체를 맞춰 기업·기간·수치·단위를 함께 검증한다."""
+    sentences: dict[str, str | None] = {
+        fact.sentence: fact_id for fact_id, fact in allowed.items()
+    }
+    # 한계 안내는 금융 사실을 주장하지 않으므로 문장만 허용하고 근거 집계에서는 제외한다.
+    sentences[ANALYSIS_CAUSE_LIMITATION] = None
     remaining = text.strip()
     references: set[str] = set()
     while remaining:
-        for fact_id, fact in allowed.items():
-            tail = remaining.removeprefix(fact.sentence)
+        for sentence, fact_id in sentences.items():
+            tail = remaining.removeprefix(sentence)
             if tail != remaining and (not tail or tail[0].isspace()):
-                references.add(fact_id)
+                if fact_id is not None:
+                    references.add(fact_id)
                 remaining = tail.lstrip()
                 break
         else:
@@ -332,22 +362,39 @@ def _referenced_ids(text: str, allowed: dict[str, _Fact]) -> set[str]:
     return references
 
 
+def _question_facts(facts: tuple[_Fact, ...], question: str) -> tuple[_Fact, ...]:
+    """명시된 지표 질문에는 해당 사실만 사용하고 요청되지 않은 추세를 제외한다."""
+    query = question.casefold()
+    wanted = {_QUERY_KEYS[match.group()] for match in _KEY_PATTERN.finditer(query)}
+    if not wanted:
+        return facts
+    wants_trend = _asks_for_trend(query)
+    return tuple(
+        fact
+        for fact in facts
+        if fact.key in wanted and (wants_trend or fact.period != "all_periods")
+    )
+
+
+def _asks_for_trend(query: str) -> bool:
+    """선택 기간의 단일값 질문과 여러 기간의 변화 질문을 구분한다."""
+    return any(cue in query for cue in _TREND_CUES)
+
+
 def _fallback_sections(
     companies: dict[str, CompanyRef], facts: tuple[_Fact, ...], question: str
 ) -> tuple[tuple[AnalysisSection, ...], tuple[_Fact, ...]]:
     """질문 관련 사실을 우선해 기업마다 최대 세 개의 근거 문장을 제공한다."""
     query = question.casefold()
+    wants_trend = _asks_for_trend(query)
+    asks_for_cause = "원인" in query or "때문" in query
     sections = []
     used = []
 
-    def rank(fact: _Fact) -> tuple[bool, bool, bool, int]:
-        """질문에 명시된 지표와 추세를 우선하고 일반 지표는 고정 순서로 정렬한다."""
-        trend_requested = "추세" in query and fact.period == "all_periods"
-        label = _LABELS[fact.key].casefold()
-        mentioned = label in query or (fact.key == "revenue" and "매출" in query)
+    def rank(fact: _Fact) -> tuple[bool, bool, int]:
+        """범위가 정해진 사실에서 요청된 추세와 비교 차이를 먼저 보여준다."""
         return (
-            not trend_requested,
-            not mentioned,
+            not (wants_trend and fact.period == "all_periods"),
             fact.base_corp_code is None,
             _PRIORITY.get(fact.key, len(_PRIORITY)),
         )
@@ -356,10 +403,13 @@ def _fallback_sections(
         candidates = [fact for fact in facts if fact.corp_code == corp_code]
         selected = sorted(candidates, key=rank)[:3]
         if selected:
+            sentences = [fact.sentence for fact in selected]
+            if asks_for_cause and not sections:
+                sentences.append(ANALYSIS_CAUSE_LIMITATION)
             sections.append(
                 AnalysisSection(
                     _company_label(company),
-                    " ".join(fact.sentence for fact in selected),
+                    " ".join(sentences),
                     _evidence_ids(selected),
                 )
             )
