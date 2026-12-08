@@ -1,6 +1,6 @@
-"""FastAPI 애플리케이션 엔트리포인트 (2차: companies·analysis 라우터 등록).
+"""FastAPI 애플리케이션 엔트리포인트 (3차: 7개 API 라우터 및 v7.4 실제 lifespan 통합).
 
-/health, 탐색·상세·근거·비교·분석 라우트, 공통 ErrorResponse 오류 핸들러,
+/health, 탐색·상세·근거·비교·분석·Agent 라우트, 공통 ErrorResponse 오류 핸들러,
 CORS 및 OpenAPI 422 스키마 정렬을 제공한다.
 """
 import logging
@@ -14,24 +14,77 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from app.agent.router import AgentRouter
+from app.agent.service import AgentService
+from app.api.agent import router as agent_router
 from app.api.analysis import router as analysis_router
 from app.api.companies import router as companies_router
 from app.api.deps import ReadyState, get_ready_state
-from app.core.config import Settings, get_settings
-from app.core.errors import DomainError, ErrorCode
+from app.core.config import (
+    ConfigurationError,
+    Settings,
+    get_settings,
+    validate_krx_api_key,
+)
+from app.core.errors import DataNotReadyError, DomainError, ErrorCode
 from app.core.schemas import ErrorDetail, ErrorResponse, HealthResult
+from app.data.repository import prepare_repository
+from app.finance.screening import build_index
+from app.finance.service import FinanceService
+from app.llm.client import OpenAILLMClient
+from app.llm.generator import DefaultReportGenerator
 
 logger = logging.getLogger("finscope.api")
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    """애플리케이션 시작 시 준비 상태 기본값을 초기화한다."""
-    if not hasattr(app.state, "ready_state"):
-        app.state.ready_state = None
-    if not hasattr(app.state, "startup_error"):
-        app.state.startup_error = None
-    yield
+def _startup_initialize(application: FastAPI, resolved: Settings) -> None:
+    """v7.4 기동 순서: KRX 키 검증 → prepare_repository → build_index → 서비스 조립."""
+    krx_api_key = validate_krx_api_key(resolved.krx_api_key)
+
+    try:
+        repository = prepare_repository(resolved.resolved_data_root, krx_api_key)
+        screen_index = build_index(repository)
+        finance_service = FinanceService(repository, screen_index)
+
+        llm_enabled = bool(resolved.llm_api_key.strip() and resolved.llm_model.strip())
+        llm_client = OpenAILLMClient(resolved) if llm_enabled else None
+        generator = DefaultReportGenerator(llm_client)
+        planner = AgentRouter(repository=repository, llm_client=llm_client)
+        agent_service = AgentService(
+            repository=repository,
+            finance=finance_service,
+            generator=generator,
+            planner=planner,
+        )
+
+        company_count = getattr(
+            repository, "company_count", len(repository.list_companies())
+        )
+        application.state.repository = repository
+        application.state.finance_service = finance_service
+        application.state.generator = generator
+        application.state.agent_service = agent_service
+        application.state.ready_state = ReadyState(
+            dataset_hash=repository.dataset_hash,
+            company_count=company_count,
+        )
+        application.state.startup_error = None
+        logger.info(
+            "startup_ready dataset_hash=%s company_count=%d llm_enabled=%s",
+            repository.dataset_hash,
+            company_count,
+            llm_enabled,
+        )
+    except ConfigurationError:
+        raise
+    except DataNotReadyError as exc:
+        application.state.ready_state = None
+        application.state.startup_error = exc
+        logger.error("startup_data_not_ready error_code=%s", exc.code)
+    except Exception as exc:  # noqa: BLE001
+        application.state.ready_state = None
+        application.state.startup_error = exc
+        logger.error("startup_failed exc_type=%s", type(exc).__name__)
 
 
 def _get_request_id(request: Request) -> str:
@@ -61,9 +114,30 @@ def _error_json_response(
     return JSONResponse(status_code=status_code, content=envelope.model_dump(mode="json"))
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    run_startup: bool = True,
+) -> FastAPI:
     """FastAPI 앱 인스턴스를 생성하고 공통 미들웨어·핸들러·라우트를 등록한다."""
     resolved = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        for attr in (
+            "ready_state",
+            "startup_error",
+            "repository",
+            "finance_service",
+            "generator",
+            "agent_service",
+        ):
+            if not hasattr(application.state, attr):
+                setattr(application.state, attr, None)
+        if run_startup:
+            _startup_initialize(application, resolved)
+        yield
+
     app = FastAPI(title="FinSight AI API", version="4.1.0", lifespan=lifespan)
 
     origin = resolved.frontend_origin.strip()
@@ -162,6 +236,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(companies_router)
     app.include_router(analysis_router)
+    app.include_router(agent_router)
 
     def custom_openapi() -> dict[str, Any]:
         if app.openapi_schema is not None:
