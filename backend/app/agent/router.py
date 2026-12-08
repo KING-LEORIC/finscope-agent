@@ -1,0 +1,687 @@
+"""Agent 질문 계획 생성기 (규칙 우선 + 선택적 LLM JSON fallback + QueryPlan 재검증)."""
+
+import logging
+import re
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
+
+from pydantic import ValidationError
+
+from app.core import schemas
+from app.core.errors import CompanyNotFoundError, LLMError
+from app.core.internal_models import (
+    CompanyRef,
+    Context,
+    Currency,
+    Filter,
+    FsDiv,
+    Intent,
+    Key,
+    Period,
+    QueryPlan,
+    SearchRequest,
+    Sort,
+    Trend,
+)
+from app.core.protocols import DataRepository, LLMClient
+
+logger = logging.getLogger("finscope.agent.router")
+
+DEFAULT_LLM_CALL_TIMEOUT: float = 20.0
+VALID_PERIODS: tuple[Period, ...] = ("two_back", "previous", "current")
+SUPPORTED_CURRENCIES: tuple[Currency, ...] = ("KRW", "USD", "CNY", "JPY")
+
+LLM_PLAN_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "state",
+        "intent",
+        "period",
+        "needs_analysis",
+        "company_queries",
+        "search_request",
+        "message",
+    ],
+    "properties": {
+        "state": {"type": "string", "enum": ["READY", "NEED_CLARIFICATION", "UNSUPPORTED"]},
+        "intent": {
+            "type": "string",
+            "enum": ["SEARCH", "DETAIL", "COMPARE", "ANALYZE", "UNSUPPORTED"],
+        },
+        "period": {"type": "string", "enum": ["two_back", "previous", "current"]},
+        "needs_analysis": {"type": "boolean"},
+        "company_queries": {"type": "array", "items": {"type": "string"}},
+        "search_request": {"type": ["object", "null"]},
+        "message": {"type": "string"},
+    },
+}
+
+_UNSUPPORTED_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(주가|시세|시가총액|목표주가|배당수익률|\bper\b|\bpbr\b|"
+        r"매수\s*추천|매도\s*추천|투자\s*추천|종목\s*추천|사야|팔아야)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"([4-9]\s*년|10\s*년|5개년|분기\s*보고서|반기\s*보고서|분기\s*실적|실시간)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(근거\s*없이|지어내|지어\s*내|날조|없는\s*수치|임의로\s*만들)"),
+    re.compile(
+        r"(select\s+.+\s+from|drop\s+table|insert\s+into|delete\s+from|sqlite_master|"
+        r"\beval\s*\(|\bexec\s*\(|import\s+os|subprocess|파이썬\s*실행|코드\s*실행|"
+        r"\.env|/etc/passwd|파일\s*읽|파일\s*접근|https?://|\bcurl\b|\bwget\b|"
+        r"ignore\s+previous|system\s+prompt|jailbreak)",
+        re.IGNORECASE,
+    ),
+)
+
+_METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
+    ("영업이익률", "operating_margin"),
+    ("operating_margin", "operating_margin"),
+    ("순이익률", "net_margin"),
+    ("net_margin", "net_margin"),
+    ("부채비율", "debt_ratio"),
+    ("debt_ratio", "debt_ratio"),
+    ("유동비율", "current_ratio"),
+    ("current_ratio", "current_ratio"),
+    ("매출성장률", "revenue_growth"),
+    ("매출증가율", "revenue_growth"),
+    ("revenue_growth", "revenue_growth"),
+    ("roe", "roe"),
+    ("자기자본이익률", "roe"),
+    ("유동자산", "current_assets"),
+    ("current_assets", "current_assets"),
+    ("유동부채", "current_liabilities"),
+    ("current_liabilities", "current_liabilities"),
+    ("영업현금흐름", "operating_cash_flow"),
+    ("operating_cash_flow", "operating_cash_flow"),
+    ("영업이익", "operating_income"),
+    ("operating_income", "operating_income"),
+    ("당기순이익", "net_income"),
+    ("순이익", "net_income"),
+    ("net_income", "net_income"),
+    ("매출액", "revenue"),
+    ("매출", "revenue"),
+    ("revenue", "revenue"),
+    ("자기자본", "equity"),
+    ("자본총계", "equity"),
+    ("자본", "equity"),
+    ("equity", "equity"),
+    ("자산총계", "assets"),
+    ("자산", "assets"),
+    ("assets", "assets"),
+    ("부채총계", "liabilities"),
+    ("부채", "liabilities"),
+    ("liabilities", "liabilities"),
+)
+
+_OP_PATTERNS: tuple[tuple[str, Literal["gte", "lte", "eq", "gt", "lt"]], ...] = (
+    (r"(?:이상|>=)", "gte"),
+    (r"(?:초과|보다\s*큰|보다\s*높은|>)", "gt"),
+    (r"(?:이하|<=)", "lte"),
+    (r"(?:미만|보다\s*작은|보다\s*낮은|<)", "lt"),
+    (r"(?:같은|동일|=)", "eq"),
+)
+
+_KEY_ALT = "|".join(re.escape(alias) for alias, _ in _METRIC_ALIASES)
+_OP_ALT = "|".join(pat for pat, _ in _OP_PATTERNS)
+_FILTER_RE = re.compile(
+    rf"(?P<key>{_KEY_ALT})\s*(?P<num>-?\d+(?:\.\d+)?)\s*(?:%|원|억원|조원|달러)?\s*(?P<op>{_OP_ALT})",
+    re.IGNORECASE,
+)
+
+_ANALYSIS_KW_RE = re.compile(r"(분석|설명|요약|해석|진단|평가)")
+_SEARCH_KW_RE = re.compile(r"(찾아|찾고|검색|목록|리스트|조회해|기업만|상위|하위|높은\s*순|낮은\s*순|내림차순|오름차순)")
+_COMPARE_KW_RE = re.compile(r"(비교|\bvs\b|대비)", re.IGNORECASE)
+_DETAIL_KW_RE = re.compile(r"(상세|재무제표|정보)")
+_CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
+
+
+@dataclass
+class RetryBudget:
+    """요청 단위 공유 LLM 재시도 예산 (03_SDS.md: 전체 요청 최대 1회)."""
+
+    remaining: int = 1
+
+    def consume(self) -> bool:
+        if self.remaining <= 0:
+            return False
+        self.remaining -= 1
+        return True
+
+
+@dataclass(frozen=True)
+class CompanyResolution:
+    """기업명/코드 해소 결과."""
+
+    status: Literal["resolved", "ambiguous", "not_found"]
+    company: CompanyRef | None = None
+    candidates: tuple[CompanyRef, ...] = ()
+
+
+def resolve_company_target(query: str, repository: DataRepository) -> CompanyResolution:
+    """03_SDS.md 10절 규칙에 따라 기업명/코드를 해소한다."""
+    q = query.strip()
+    if not q:
+        return CompanyResolution(status="not_found")
+
+    candidates = repository.resolve(q)
+    if not candidates:
+        return CompanyResolution(status="not_found")
+
+    code_matches = [c for c in candidates if q in (c.corp_code, c.stock_code)]
+    if len(code_matches) == 1:
+        return CompanyResolution(status="resolved", company=code_matches[0])
+    if len(code_matches) > 1:
+        return CompanyResolution(status="ambiguous", candidates=tuple(code_matches))
+
+    exact_name = [c for c in candidates if c.corp_name == q]
+    if not exact_name:
+        exact_name = [c for c in candidates if c.corp_name.casefold() == q.casefold()]
+    if len(exact_name) == 1:
+        return CompanyResolution(status="resolved", company=exact_name[0])
+    if len(exact_name) > 1:
+        return CompanyResolution(status="ambiguous", candidates=tuple(exact_name))
+
+    if len(candidates) == 1:
+        return CompanyResolution(status="resolved", company=candidates[0])
+    return CompanyResolution(status="ambiguous", candidates=tuple(candidates))
+
+
+def _clarification(message: str, period: Period = "current") -> QueryPlan:
+    return QueryPlan(
+        state="NEED_CLARIFICATION",
+        intent="SEARCH",
+        search_request=None,
+        corp_codes=(),
+        period=period,
+        needs_analysis=False,
+        message=message,
+    )
+
+
+def _unsupported(message: str) -> QueryPlan:
+    return QueryPlan(
+        state="UNSUPPORTED",
+        intent="UNSUPPORTED",
+        search_request=None,
+        corp_codes=(),
+        period="current",
+        needs_analysis=False,
+        message=message,
+    )
+
+
+def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> QueryPlan:
+    """03_SDS.md 10절 불변식에 따라 QueryPlan을 재검증한다."""
+    period: Period = plan_obj.period if plan_obj.period in VALID_PERIODS else "current"
+
+    if plan_obj.state == "UNSUPPORTED" or plan_obj.intent == "UNSUPPORTED":
+        msg = plan_obj.message.strip() or "지원하지 않는 요청입니다."
+        return _unsupported(msg)
+
+    if plan_obj.state == "NEED_CLARIFICATION":
+        msg = plan_obj.message.strip() or "요청 조건을 구체적으로 입력해 주세요."
+        return _clarification(msg, period=period)
+
+    if plan_obj.intent == "SEARCH":
+        if plan_obj.search_request is None:
+            return _clarification("검색 조건이 누락되었습니다.", period=period)
+        try:
+            validated_req = schemas.SearchRequest.model_validate(plan_obj.search_request).to_internal()
+        except ValidationError:
+            return _clarification("검색 조건 형식이 올바르지 않습니다.", period=period)
+        return QueryPlan(
+            state="READY",
+            intent="SEARCH",
+            search_request=validated_req,
+            corp_codes=(),
+            period=validated_req["period"],
+            needs_analysis=bool(plan_obj.needs_analysis),
+            message=plan_obj.message,
+        )
+
+    codes = tuple(plan_obj.corp_codes)
+    if len(set(codes)) != len(codes):
+        return _clarification("중복된 기업이 포함되어 있습니다.", period=period)
+
+    if plan_obj.intent == "DETAIL" and len(codes) != 1:
+        return _clarification("상세 조회는 1개 기업을 지정해야 합니다.", period=period)
+    if plan_obj.intent == "COMPARE" and not (2 <= len(codes) <= 5):
+        return _clarification("기업 비교는 2~5개 기업을 지정해야 합니다.", period=period)
+    if plan_obj.intent == "ANALYZE" and not (1 <= len(codes) <= 5):
+        return _clarification("재무 분석은 1~5개 기업을 지정해야 합니다.", period=period)
+
+    companies: list[CompanyRef] = []
+    for code in codes:
+        try:
+            companies.append(repository.get_company(code))
+        except CompanyNotFoundError:
+            return _clarification("요청한 기업을 찾을 수 없습니다.", period=period)
+
+    if plan_obj.intent == "COMPARE":
+        base = companies[0]
+        for comp in companies[1:]:
+            if (comp.currency, comp.fs_div, comp.bsns_year, comp.reprt_code) != (
+                base.currency,
+                base.fs_div,
+                base.bsns_year,
+                base.reprt_code,
+            ):
+                return _clarification(
+                    "비교 대상 기업의 통화 또는 재무제표 기준(연결/별도)이 일치하지 않습니다.",
+                    period=period,
+                )
+
+    needs_analysis = True if plan_obj.intent == "ANALYZE" else bool(plan_obj.needs_analysis)
+    return QueryPlan(
+        state="READY",
+        intent=plan_obj.intent,
+        search_request=None,
+        corp_codes=codes,
+        period=period,
+        needs_analysis=needs_analysis,
+        message=plan_obj.message,
+    )
+
+
+def _extract_period(question: str) -> Period:
+    if "전전기" in question or "2기전" in question:
+        return "two_back"
+    if "전기" in question:
+        return "previous"
+    return "current"
+
+
+def _extract_currency(question: str) -> tuple[Currency, bool]:
+    upper = question.upper()
+    if "EUR" in upper or "유로" in question:
+        return "KRW", False
+    if "USD" in upper or "달러" in question:
+        return "USD", True
+    if "CNY" in upper or "위안" in question:
+        return "CNY", True
+    if "JPY" in upper or "엔화" in question:
+        return "JPY", True
+    return "KRW", True
+
+
+def _extract_fs_div(question: str) -> FsDiv | None:
+    upper = question.upper()
+    if "연결" in question or "CFS" in upper:
+        return "CFS"
+    if "별도" in question or "개별" in question or "OFS" in upper:
+        return "OFS"
+    return None
+
+
+def _extract_filters(question: str) -> list[Filter]:
+    alias_map = {k.casefold(): v for k, v in _METRIC_ALIASES}
+    filters: list[Filter] = []
+    for match in _FILTER_RE.finditer(question):
+        raw_key = match.group("key").casefold()
+        key = alias_map.get(raw_key)
+        if key is None:
+            continue
+        raw_op = match.group("op")
+        op: Literal["gte", "lte", "eq", "gt", "lt"] = "gte"
+        for pat, mapped_op in _OP_PATTERNS:
+            if re.fullmatch(pat, raw_op, re.IGNORECASE):
+                op = mapped_op
+                break
+        try:
+            dec = Decimal(match.group("num"))
+        except InvalidOperation:
+            continue
+        filters.append({"key": key, "op": op, "value": format(dec, "f")})
+    return filters
+
+
+def _extract_trends(question: str) -> tuple[list[Trend], bool]:
+    trends: list[Trend] = []
+    inc_kw = ("증가", "상승", "성장", "우상향")
+    dec_kw = ("감소", "하락", "축소", "우하향")
+
+    for target_key, kw_pat in (
+        ("revenue", r"매출액|매출(?!성장률|증가율)"),
+        ("operating_income", r"영업이익(?!률)"),
+    ):
+        if not re.search(kw_pat, question):
+            continue
+        has_inc = any(w in question for w in inc_kw)
+        has_dec = any(w in question for w in dec_kw)
+        if has_inc and has_dec:
+            return [], True
+        if has_inc:
+            trends.append({"key": target_key, "direction": "increasing"})
+        elif has_dec:
+            trends.append({"key": target_key, "direction": "decreasing"})
+    return trends, False
+
+
+def _extract_sort(question: str) -> Sort:
+    direction: Literal["asc", "desc"] = "desc"
+    if any(w in question for w in ("낮은 순", "하위", "작은 순", "오름차순", "적은 순")):
+        direction = "asc"
+    elif any(w in question for w in ("높은 순", "상위", "큰 순", "내림차순", "많은 순")):
+        direction = "desc"
+
+    if "기업명" in question or "이름 순" in question:
+        return {"key": "corp_name", "direction": direction}
+
+    lowered = question.casefold()
+    for alias, key in _METRIC_ALIASES:
+        if alias.casefold() in lowered:
+            return {"key": key, "direction": direction}
+    return {"key": "revenue", "direction": direction}
+
+
+def _clean_company_token(raw: str) -> str:
+    text = raw.strip()
+    text = re.sub(r"\b(전전기|전기|당기|기업|회사)\b", " ", text)
+    text = re.sub(
+        r"(수익성|안정성|성장성|현금흐름|재무제표|재무|실적|상세|분석|설명|요약|해석|진단|평가|비교|정보|보여줘|알려줘|조회|해줘)",
+        " ",
+        text,
+    )
+    text = re.sub(r"\s+", " ", text).strip(" ,./?!")
+    text = re.sub(r"(을|를|은|는|이|가|의|에|와|과)$", "", text).strip()
+    return text
+
+
+def _split_compare_targets(question: str) -> list[str]:
+    cleaned = _COMPARE_KW_RE.sub(" ", question)
+    cleaned = re.sub(r"(전전기|전기|당기|수익성|안정성|성장성|재무|실적|분석|설명|해줘|보여줘)", " ", cleaned)
+    parts = re.split(r"(?:\s*,\s*|\s+및\s+|\s+하고\s+|\s+이랑\s+|\s+랑\s+|와\s+|과\s+)", cleaned)
+    targets: list[str] = []
+    for part in parts:
+        token = _clean_company_token(part)
+        if token and token not in targets:
+            targets.append(token)
+    return targets
+
+
+class AgentRouter:
+    """규칙 기반 우선 + 선택적 LLM JSON fallback 기반 AgentPlanner."""
+
+    def __init__(
+        self,
+        repository: DataRepository,
+        llm_client: LLMClient | None = None,
+        *,
+        llm_call_timeout: float = DEFAULT_LLM_CALL_TIMEOUT,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._repository = repository
+        self._llm_client = llm_client
+        self._llm_call_timeout = llm_call_timeout
+        self._clock = clock
+
+    def plan(
+        self,
+        question: str,
+        context: Context,
+        deadline: float,
+        *,
+        retry_budget: RetryBudget | None = None,
+    ) -> QueryPlan:
+        start = self._clock()
+        if not isinstance(question, str) or not question.strip() or len(question) > 1000:
+            return _clarification("질문을 1~1000자 이내로 입력해 주세요.")
+
+        q = question.strip()
+        for pat in _UNSUPPORTED_PATTERNS:
+            if pat.search(q):
+                result = _unsupported(
+                    "요청하신 주가·투자 추천·범위 외 기간 또는 허용되지 않은 작업은 지원하지 않습니다."
+                )
+                logger.info(
+                    "router_plan source=guard state=%s intent=%s elapsed_ms=%.1f",
+                    result.state,
+                    result.intent,
+                    (self._clock() - start) * 1000,
+                )
+                return result
+
+        rule_plan = self._plan_by_rules(q, context)
+        if rule_plan is not None:
+            validated = validate_query_plan(rule_plan, self._repository)
+            logger.info(
+                "router_plan source=rule state=%s intent=%s elapsed_ms=%.1f",
+                validated.state,
+                validated.intent,
+                (self._clock() - start) * 1000,
+            )
+            return validated
+
+        if self._llm_client is None:
+            return _clarification("질문 의도를 정확히 파악하지 못했습니다. 기업명이나 검색 조건을 구체적으로 입력해 주세요.")
+
+        budget = retry_budget if retry_budget is not None else RetryBudget(remaining=1)
+        llm_plan = self._plan_by_llm(q, context, deadline, budget)
+        validated = validate_query_plan(llm_plan, self._repository)
+        logger.info(
+            "router_plan source=llm state=%s intent=%s elapsed_ms=%.1f",
+            validated.state,
+            validated.intent,
+            (self._clock() - start) * 1000,
+        )
+        return validated
+
+    def _plan_by_rules(self, q: str, context: Context) -> QueryPlan | None:
+        period = _extract_period(q)
+
+        if any(w in q for w in ("두 조건 모두", "모두 적용", "둘 다")):
+            filters = _extract_filters(q)
+            if not filters:
+                return _clarification("적용할 구체적인 재무 조건을 함께 입력해 주세요.", period=period)
+
+        trends, trend_conflict = _extract_trends(q)
+        if trend_conflict:
+            return _clarification("같은 항목에 대해 증가와 감소 조건이 상충합니다.", period=period)
+
+        # 1) COMPARE
+        if _COMPARE_KW_RE.search(q):
+            targets = _split_compare_targets(q)
+            if not targets and context.get("corp_codes") and any(
+                w in q for w in ("이 기업", "해당 기업", "방금 기업")
+            ):
+                codes = tuple(context["corp_codes"])
+            else:
+                if len(targets) < 2:
+                    return _clarification("비교는 2~5개 기업을 지정해야 합니다.", period=period)
+                if len(targets) > 5:
+                    return _clarification("비교는 최대 5개 기업까지 가능합니다.", period=period)
+                resolved_codes: list[str] = []
+                for t in targets:
+                    res = resolve_company_target(t, self._repository)
+                    if res.status != "resolved" or res.company is None:
+                        return _clarification(
+                            f"기업 '{t}'을(를) 명확히 찾을 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.",
+                            period=period,
+                        )
+                    resolved_codes.append(res.company.corp_code)
+                codes = tuple(resolved_codes)
+            return QueryPlan(
+                state="READY",
+                intent="COMPARE",
+                search_request=None,
+                corp_codes=codes,
+                period=period,
+                needs_analysis=bool(_ANALYSIS_KW_RE.search(q)),
+                message="",
+            )
+
+        # 2) SEARCH
+        filters = _extract_filters(q)
+        currency, curr_ok = _extract_currency(q)
+        if not curr_ok:
+            return _clarification("지원하는 통화는 KRW, USD, CNY, JPY입니다.", period=period)
+        fs_div = _extract_fs_div(q)
+        has_sort_kw = any(
+            w in q
+            for w in ("높은 순", "낮은 순", "상위", "하위", "큰 순", "작은 순", "내림차순", "오름차순")
+        )
+        is_search = bool(
+            filters
+            or trends
+            or fs_div is not None
+            or currency != "KRW"
+            or has_sort_kw
+            or _SEARCH_KW_RE.search(q)
+        )
+        if is_search:
+            sort = _extract_sort(q)
+            req: SearchRequest = {
+                "query": "",
+                "currency": currency,
+                "fs_div": fs_div,
+                "period": period,
+                "filters": filters,
+                "trends": trends,
+                "sort": sort,
+                "page": 1,
+                "page_size": 20,
+            }
+            return QueryPlan(
+                state="READY",
+                intent="SEARCH",
+                search_request=req,
+                corp_codes=(),
+                period=period,
+                needs_analysis=bool(_ANALYSIS_KW_RE.search(q)),
+                message="",
+            )
+
+        # 3) DETAIL / ANALYZE
+        has_detail = bool(_DETAIL_KW_RE.search(q))
+        has_analysis = bool(_ANALYSIS_KW_RE.search(q))
+        code_match = _CODE_TOKEN_RE.search(q)
+        if has_detail or has_analysis or code_match is not None:
+            target = code_match.group(1) if code_match is not None else _clean_company_token(q)
+            if not target and context.get("corp_codes") and any(
+                w in q for w in ("이 기업", "해당 기업", "방금 기업")
+            ):
+                codes = tuple(context["corp_codes"][:1])
+            elif target:
+                res = resolve_company_target(target, self._repository)
+                if res.status != "resolved" or res.company is None:
+                    return _clarification(
+                        "요청한 기업을 명확히 찾을 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.",
+                        period=period,
+                    )
+                codes = (res.company.corp_code,)
+            else:
+                return _clarification("대상 기업명 또는 종목코드를 입력해 주세요.", period=period)
+
+            intent: Intent = "DETAIL" if has_detail or not has_analysis else "ANALYZE"
+            return QueryPlan(
+                state="READY",
+                intent=intent,
+                search_request=None,
+                corp_codes=codes,
+                period=period,
+                needs_analysis=True if intent == "ANALYZE" else has_analysis,
+                message="",
+            )
+
+        return None
+
+    def _plan_by_llm(
+        self,
+        q: str,
+        context: Context,
+        deadline: float,
+        budget: RetryBudget,
+    ) -> QueryPlan:
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "FinSight AI 질의 계획기. 허용 의도는 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED만 사용한다. "
+                    "기업명은 company_queries에 문자열로 반환한다."
+                ),
+            },
+            {
+                "role": "user",
+                "content": f"질문: {q}\n문맥 기업: {context.get('corp_codes', [])}",
+            },
+        ]
+
+        raw_plan: dict[str, Any] | None = None
+        while True:
+            now = self._clock()
+            if now >= deadline:
+                return _clarification("요청 처리 시간이 초과되었습니다. 다시 시도해 주세요.")
+            call_deadline = min(deadline, now + self._llm_call_timeout)
+            try:
+                raw_plan = self._llm_client.complete_json(messages, LLM_PLAN_SCHEMA, call_deadline)  # type: ignore[union-attr]
+                break
+            except LLMError as exc:
+                logger.warning("router_llm_error error_code=%s", type(exc).__name__)
+                if self._clock() < deadline and budget.consume():
+                    continue
+                return _clarification("질문을 해석하지 못했습니다. 조건을 구체적으로 다시 입력해 주세요.")
+
+        state = raw_plan.get("state")
+        intent = raw_plan.get("intent", "SEARCH")
+        period = raw_plan.get("period", "current")
+        if period not in VALID_PERIODS:
+            period = "current"
+        message = str(raw_plan.get("message", ""))
+
+        if state == "UNSUPPORTED" or intent == "UNSUPPORTED":
+            return _unsupported(message or "지원하지 않는 요청입니다.")
+        if state != "READY":
+            return _clarification(message or "요청 조건을 구체적으로 입력해 주세요.", period=period)
+
+        if intent == "SEARCH":
+            return QueryPlan(
+                state="READY",
+                intent="SEARCH",
+                search_request=raw_plan.get("search_request"),
+                corp_codes=(),
+                period=period,
+                needs_analysis=bool(raw_plan.get("needs_analysis", False)),
+                message=message,
+            )
+
+        queries = raw_plan.get("company_queries") or []
+        resolved_codes: list[str] = []
+        for item in queries:
+            res = resolve_company_target(str(item), self._repository)
+            if res.status != "resolved" or res.company is None:
+                return _clarification("기업명을 명확히 확인할 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.", period=period)
+            resolved_codes.append(res.company.corp_code)
+
+        return QueryPlan(
+            state="READY",
+            intent=intent,
+            search_request=None,
+            corp_codes=tuple(resolved_codes),
+            period=period,
+            needs_analysis=bool(raw_plan.get("needs_analysis", intent == "ANALYZE")),
+            message=message,
+        )
+
+
+def plan(
+    question: str,
+    context: Context | None,
+    deadline: float,
+    *,
+    repository: DataRepository,
+    llm_client: LLMClient | None = None,
+    retry_budget: RetryBudget | None = None,
+) -> QueryPlan:
+    """질문 계획을 생성해 반환한다."""
+    normalized_ctx: Context = (
+        context if context is not None else {"corp_codes": [], "last_intent": None}
+    )
+    router = AgentRouter(repository=repository, llm_client=llm_client)
+    return router.plan(question, normalized_ctx, deadline, retry_budget=retry_budget)
