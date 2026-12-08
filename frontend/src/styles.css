@@ -1,7 +1,7 @@
 /* Tailwind CSS v4 유틸리티 스타일 전체 로드 목적 */
 @import "tailwindcss";
 
-/* 시안 A: 클린 핀테크 SaaS (밝은 아이스 블루 톤 + 입체 카드) */
+/* 시안 A: 클린 핀테크 SaaS (고정) */
 :root,
 [data-theme="a"] {
   --fs-bg-page: #f1f5f9;
@@ -19,41 +19,41 @@
   --fs-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.07), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
 }
 
-/* 시안 B: 퀀트 프로 터미널 (딥 다크 네이비 + 시안 네온 포인트) */
+/* 시안 B: AI 코파일럿 스플릿 (클린 슬레이트 + 인디고 AI 포인트) */
 [data-theme="b"] {
-  --fs-bg-page: #070b14;
-  --fs-bg-card: #0f172a;
-  --fs-bg-subtle: #162033;
-  --fs-bg-header: rgba(15, 23, 42, 0.92);
-  --fs-border: #1e293b;
-  --fs-text-main: #f1f5f9;
-  --fs-text-muted: #94a3b8;
-  --fs-accent: #06b6d4;
-  --fs-accent-hover: #0891b2;
-  --fs-accent-soft: rgba(6, 182, 212, 0.14);
-  --fs-accent-text: #22d3ee;
-  --fs-radius: 0.5rem;
-  --fs-shadow: 0 0 0 1px rgba(34, 211, 238, 0.08), 0 12px 28px -8px rgba(0, 0, 0, 0.55);
-}
-
-/* 시안 C: 모던 리서치 보드 (웜 오프화이트 + 헤어라인 + 차콜 포인트) */
-[data-theme="c"] {
-  --fs-bg-page: #fafaf9;
+  --fs-bg-page: #f4f6fb;
   --fs-bg-card: #ffffff;
-  --fs-bg-subtle: #f5f5f4;
-  --fs-bg-header: rgba(255, 255, 255, 0.95);
-  --fs-border: #e7e5e4;
-  --fs-text-main: #18181b;
-  --fs-text-muted: #71717a;
-  --fs-accent: #18181b;
-  --fs-accent-hover: #27272a;
-  --fs-accent-soft: #f4f4f5;
-  --fs-accent-text: #18181b;
-  --fs-radius: 1.125rem;
-  --fs-shadow: 0 1px 3px rgba(24, 24, 27, 0.04);
+  --fs-bg-subtle: #f8fafc;
+  --fs-bg-header: rgba(255, 255, 255, 0.94);
+  --fs-border: #e2e8f0;
+  --fs-text-main: #0f172a;
+  --fs-text-muted: #64748b;
+  --fs-accent: #4f46e5;
+  --fs-accent-hover: #4338ca;
+  --fs-accent-soft: #eef2ff;
+  --fs-accent-text: #4338ca;
+  --fs-radius: 0.875rem;
+  --fs-shadow: 0 6px 20px -4px rgba(79, 70, 229, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
 }
 
-/* 시안 D: 리포트 스튜디오 워크스페이스 (딥 네이비 사이드바 + 인디고-블루 그라데이션) */
+/* 시안 C: AI 커맨드 허브 (바이올렛-블루 AI-First 테마) */
+[data-theme="c"] {
+  --fs-bg-page: #f5f7ff;
+  --fs-bg-card: #ffffff;
+  --fs-bg-subtle: #f8fafc;
+  --fs-bg-header: rgba(255, 255, 255, 0.94);
+  --fs-border: #e0e7ff;
+  --fs-text-main: #0f172a;
+  --fs-text-muted: #64748b;
+  --fs-accent: #6366f1;
+  --fs-accent-hover: #4f46e5;
+  --fs-accent-soft: #eef2ff;
+  --fs-accent-text: #4338ca;
+  --fs-radius: 1rem;
+  --fs-shadow: 0 10px 30px -8px rgba(99, 102, 241, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+}
+
+/* 시안 D: 리포트 스튜디오 워크스페이스 (기존 딥 네이비 사이드바 + 인디고 그라데이션 유지) */
 [data-theme="d"] {
   --fs-bg-page: #f7f9fc;
   --fs-bg-card: #ffffff;
