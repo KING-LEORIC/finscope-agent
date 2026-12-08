@@ -7,7 +7,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { UNVERIFIED_SCALE_NOTICE } from '../utils/formatters';
 
 /**
- * 상단 내비게이션(시안 A/B/C)과 AI Agent가 강조된 딥 네이비 사이드바(시안 D)를 제공하는 앱 레이아웃
+ * 상단 내비게이션(시안 A/B/C)과 화면 높이에 고정된 딥 네이비 사이드바(시안 D)를 제공하는 앱 레이아웃
  */
 
 export type DesignTheme = 'a' | 'b' | 'c' | 'd';
@@ -34,7 +34,7 @@ function routeLabel(pathname: string): string {
 }
 
 /**
- * 시안별 셸 구조(상단 헤더형 vs 좌측 사이드바 워크스페이스형)와 테마 스위치 렌더링
+ * 시안별 셸 구조(상단 헤더형 vs 뷰포트 고정 사이드바 워크스페이스형)와 테마 스위치 렌더링
  */
 export function Layout({ selectedCount }: LayoutProps) {
   const isMock = import.meta.env.VITE_API_MODE === 'mock';
@@ -74,11 +74,11 @@ export function Layout({ selectedCount }: LayoutProps) {
     </div>
   );
 
-  // 시안 D: 기존 스튜디오 스타일(딥 네이비 사이드바)을 유지하면서 AI Agent 메뉴·배지를 강조
+  // 시안 D: 좌측 사이드바를 뷰포트 높이(h-screen sticky)에 고정해 스크롤 없이도 하단 API 연결 상태가 항상 보이도록 유지
   if (theme === 'd') {
     return (
       <div className="flex min-h-screen" style={{ backgroundColor: 'var(--fs-bg-page)', color: 'var(--fs-text-main)' }}>
-        <aside className="hidden w-64 shrink-0 flex-col justify-between bg-[#0e1526] p-4 text-slate-200 lg:flex">
+        <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between overflow-y-auto bg-[#0e1526] p-4 text-slate-200 lg:flex">
           <div className="space-y-6">
             <div className="flex items-center gap-2.5 px-1 pt-1">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-black text-white">
@@ -266,5 +266,5 @@ export function Layout({ selectedCount }: LayoutProps) {
 }
 
 /**
- * 시안 A를 고정하고 시안 B·C·D는 모두 AI Agent 진입성과 존재감이 돋보이도록 셸을 구성한 레이아웃
+ * 시안 D 사이드바를 뷰포트 높이에 고정해 좌하단 연결 상태창이 스크롤 위치와 무관하게 항상 노출되도록 개선한 레이아웃
  */
