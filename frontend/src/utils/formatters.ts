@@ -1,10 +1,17 @@
-// API 응답 값·상태·기간 타입 참조 목적
-// - Period, Status, Value : 결측 사유 및 기수 라벨 매핑 정적 타입 보장
-import type { Period, Status, Value } from '../api/types';
+// API 응답 값·통화·상태·기간 타입 참조 목적
+// - Currency, Period, Status, Value : 통화명 매핑 및 결측 사유 정적 타입 보장
+import type { Currency, Period, Status, Value } from '../api/types';
 
 /**
- * 서버 Decimal 문자열 정밀도를 유지하면서 N/A 사유, 기수, 통화 단위 및 미검증 경고를 포맷팅하는 유틸리티
+ * 서버 Decimal 문자열 정밀도를 유지하면서 v7.3 통화·단위(만/억/조) 변환 및 경고 문구를 제공하는 유틸리티
  */
+
+export type DisplayScale = 'base' | 'man' | 'eok' | 'jo';
+
+const SHIFTS: Record<DisplayScale, number> = { base: 0, man: 4, eok: 8, jo: 12 };
+const SCALE_LABELS: Record<DisplayScale, string> = { base: '', man: '만', eok: '억', jo: '조' };
+const CURRENCY_NAMES: Record<Currency, string> = { KRW: '원', USD: '달러', CNY: '위안', JPY: '엔' };
+const DECIMAL_RE = /^-?[0-9]+(?:\.[0-9]+)?$(?![\s\S])/;
 
 // 차트 외 화면 표시에서 JS number 변환 없이 원문 상태를 그대로 안내하기 위한 사유 사전
 export const STATUS_REASON: Record<Status, string> = {
@@ -25,8 +32,74 @@ export const PERIOD_LABELS: Record<Period, string> = {
   two_back: '전전기',
 };
 
-// 금액 단위 미검증 상태에서 전 화면에 공통 노출할 안내 문구
-export const UNVERIFIED_SCALE_NOTICE = '원문 수치 기준 · 금액 단위 미검증';
+// v7.3 명세(05_UI_SPEC.md) 기준 UNIT_SCALE_UNVERIFIED 공식 안내 문구
+export const UNVERIFIED_SCALE_NOTICE = '기본 통화 단위 적용(표본 검증, 전체 단위 미확인)';
+
+/**
+ * DecimalString을 부호·정수부·소수부 문자열로 안전 분해(128자 초과 및 비정상 표기 차단)
+ */
+function parseDecimalParts(value: string) {
+  if (value.length > 128 || !DECIMAL_RE.test(value)) {
+    throw new Error('유효한 고정소수 숫자 형식이 아닙니다.');
+  }
+  const negative = value.startsWith('-');
+  const [whole, fraction = ''] = (negative ? value.slice(1) : value).split('.');
+  return { negative, whole, fraction };
+}
+
+/**
+ * 앞자리 불필요한 0과 소수점 끝 0을 정리하고 음의 0을 0으로 정규화
+ */
+function canonicalDecimal(negative: boolean, whole: string, fraction: string): string {
+  const w = whole.replace(/^0+(?=[0-9])/, '') || '0';
+  const f = fraction.replace(/0+$/, '');
+  return (negative && (w !== '0' || f) ? '-' : '') + w + (f ? '.' + f : '');
+}
+
+/**
+ * BigInt·문자열 연산만으로 금액을 원문 또는 만/억/조 단위로 반올림(HALF_UP) 포맷
+ */
+export function formatCurrencyAmount(
+  value: string | null,
+  currency: Currency,
+  scale: DisplayScale = 'base'
+): string {
+  if (value === null) return 'N/A';
+  const { negative, whole, fraction } = parseDecimalParts(value);
+  let w = whole;
+  let f = fraction;
+  const shift = SHIFTS[scale];
+
+  if (shift > 0) {
+    const digits = whole.padStart(shift + 1, '0');
+    w = digits.slice(0, -shift);
+    f = digits.slice(-shift) + fraction;
+    let hundredths = BigInt(w) * 100n + BigInt(f.padEnd(2, '0').slice(0, 2));
+    if ((f[2] ?? '0') >= '5') hundredths += 1n;
+    w = String(hundredths / 100n);
+    f = String(hundredths % 100n).padStart(2, '0');
+  }
+
+  const [intPart, fracPart] = canonicalDecimal(negative, w, f).split('.');
+  return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fracPart ? '.' + fracPart : '') + SCALE_LABELS[scale] + ' ' + CURRENCY_NAMES[currency];
+}
+
+/**
+ * 사용자 필터 입력(예: 100억)을 서버 전송용 기본 통화 단위 DecimalString("10000000000")으로 정확 변환
+ */
+export function toBaseAmount(value: string, scale: DisplayScale = 'base'): string {
+  const { negative, whole, fraction } = parseDecimalParts(value);
+  const shift = SHIFTS[scale];
+  const out = canonicalDecimal(
+    negative,
+    whole + fraction.padEnd(shift, '0').slice(0, shift),
+    fraction.slice(shift)
+  );
+  if (out.length > 128) {
+    throw new Error('입력 금액이 128자 제한을 초과합니다.');
+  }
+  return out;
+}
 
 /**
  * 서버가 내려준 Decimal 문자열을 JS number로 변환하지 않고 단위와 함께 그대로 포맷
@@ -54,5 +127,5 @@ export function formatPeriodLabel(period: Period, periodLabel?: string | null): 
 }
 
 /**
- * 금액 정밀도 훼손 및 억/조 임의 환산을 막기 위해 문자열 기반 포맷과 상태 사유 분리를 강제한 설계
+ * Number 파싱으로 인한 부동소수 오차 없이 문자열·BigInt만으로 통화 단위 표시와 필터 변환을 수행하는 구조
  */
