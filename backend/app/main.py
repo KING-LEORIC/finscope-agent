@@ -4,7 +4,6 @@
 """
 import logging
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from typing import Annotated, Any
 from uuid import uuid4
 
@@ -14,27 +13,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from app.api.deps import ReadyState, get_ready_state
 from app.core.config import Settings, get_settings
-from app.core.errors import DataNotReadyError, DomainError, ErrorCode
+from app.core.errors import DomainError, ErrorCode
 from app.core.schemas import ErrorDetail, ErrorResponse, HealthResult
 
 logger = logging.getLogger("finscope.api")
-
-
-@dataclass(frozen=True)
-class ReadyState:
-    """데이터 준비 완료 상태 메타데이터."""
-
-    dataset_hash: str
-    company_count: int
-
-
-def get_ready_state(request: Request) -> ReadyState:
-    """준비된 데이터 상태를 반환하며, 미준비 시 DATA_NOT_READY(503)를 발생시킨다."""
-    state = getattr(request.app.state, "ready_state", None)
-    if not isinstance(state, ReadyState):
-        raise DataNotReadyError()
-    return state
 
 
 @asynccontextmanager
