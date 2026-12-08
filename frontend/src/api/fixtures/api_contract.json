@@ -5399,7 +5399,8 @@
                     }
                   ],
                   "warnings": [
-                    "MOCK_DATA"
+                    "MOCK_DATA",
+                    "UNIT_SCALE_UNVERIFIED"
                   ],
                   "corp_codes": [
                     "00000001"
@@ -6482,7 +6483,8 @@
                     "last_intent": "SEARCH"
                   },
                   "warnings": [
-                    "MOCK_DATA"
+                    "MOCK_DATA",
+                    "UNIT_SCALE_UNVERIFIED"
                   ]
                 }
               }
