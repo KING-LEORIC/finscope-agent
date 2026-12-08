@@ -1,24 +1,23 @@
 // 검색 조건 유지, 페이지 전환, 표시 단위 전환 및 근거 모달 상태 관리 목적
 import { useCallback, useEffect, useState } from 'react';
-// 비교 화면 이동, Agent 이동 및 현재 테마 수신 목적
+// 비교 화면 이동, Agent 직행 이동 및 현재 테마 수신 목적
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
-// 계약 검증 기반 검색·Agent API, 패널 판별 및 상태 판별 헬퍼 참조 목적
-import { agentPanels, apiClient, pageState } from '../api/client';
+// 계약 검증 기반 검색 API 및 상태 판별 헬퍼 참조 목적
+import { apiClient, pageState } from '../api/client';
 // 요청 취소·stale 응답 방어 및 직전 데이터 유지 훅 사용 목적
 import { useApi } from '../hooks/useApi';
 // 탐색 화면 조합 컴포넌트 참조 목적
 import { FilterPanel } from '../components/FilterPanel';
 import { FinanceTable } from '../components/FinanceTable';
-import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { RequestState, type RequestViewKind } from '../components/RequestState';
 import type { DesignTheme } from '../components/Layout';
 import type { DisplayScale } from '../utils/formatters';
 // 계약 타입 참조 목적
-import type { AgentRequest, AgentResponse, MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
+import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
- * 시안 A(고정)와 AI Agent 특화 시안 B/C/D, [원문|만|억|조] 표시 단위 전환 및 무깜빡임 재조회를 제공하는 탐색 페이지
+ * 시안 A~D의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 질의를 실행하는 기업 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -49,99 +48,33 @@ const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
 ];
 
 /**
- * 시안 B/C/D에서 페이지 이동 없이 바로 실행되는 인라인 AI Agent 응답 카드
- */
-function InlineAgentResult({
-  response,
-  onInspectEvidence,
-  onOpenFullAgent,
-}: {
-  response: AgentResponse;
-  onInspectEvidence: (title: string, ids: string[]) => void;
-  onOpenFullAgent: () => void;
-}) {
-  const panels = agentPanels(response);
-
-  return (
-    <div className="fs-card space-y-3 border-indigo-200 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">AI 응답</span>
-          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-            {response.intent} · {response.status}
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onOpenFullAgent}
-          className="fs-accent-link text-xs font-semibold hover:underline"
-        >
-          전체 대화창에서 계속 →
-        </button>
-      </div>
-
-      <p className="text-sm text-slate-800">{response.message}</p>
-
-      {panels.includes('search') && response.search && (
-        <p className="fs-muted text-xs">
-          검색 매칭 {response.search.total}건 중 상위 {response.search.rows.length}건 확인됨
-        </p>
-      )}
-
-      {panels.includes('analysis') && response.analysis && (
-        <AnalysisPanel analysis={response.analysis} onInspectEvidence={onInspectEvidence} />
-      )}
-    </div>
-  );
-}
-
-/**
- * 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 실시간 질의를 처리하는 AI 코파일럿 사이드 패널
+ * 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 질문을 입력하면 즉시 /agent로 연결해 주는 코파일럿 패널
  */
 function CopilotSidePanel({
   selectedCodes,
   question,
   setQuestion,
-  loading,
-  error,
-  response,
-  onSubmit,
-  onInspectEvidence,
-  onOpenFullAgent,
+  onAskAgent,
 }: {
   selectedCodes: string[];
   question: string;
   setQuestion: (q: string) => void;
-  loading: boolean;
-  error?: string;
-  response?: AgentResponse;
-  onSubmit: (q: string) => void;
-  onInspectEvidence: (title: string, ids: string[]) => void;
-  onOpenFullAgent: () => void;
+  onAskAgent: (q: string) => void;
 }) {
   return (
     <aside className="fs-card sticky top-20 flex flex-col gap-4 p-4">
-      <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
-        <div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-indigo-500" />
-            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">FinSight Copilot</span>
-          </div>
-          <h2 className="mt-1 text-base font-bold">AI 재무 어시스턴트</h2>
+      <div className="border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
+        <div className="flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-indigo-500" />
+          <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">FinSight Copilot</span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenFullAgent}
-          className="fs-accent-link text-xs font-semibold hover:underline"
-        >
-          확대 →
-        </button>
+        <h2 className="mt-1 text-base font-bold">AI 재무 어시스턴트</h2>
       </div>
 
       <p className="fs-muted text-xs">
         {selectedCodes.length > 0
-          ? `선택된 ${selectedCodes.length}개 기업(${selectedCodes.join(', ')}) 문맥으로 질문할 수 있습니다.`
-          : '표에서 기업을 체크하거나 자연어로 바로 조건 검색·비교·분석을 실행하세요.'}
+          ? `선택된 ${selectedCodes.length}개 기업(${selectedCodes.join(', ')}) 문맥을 들고 AI Agent로 이동합니다.`
+          : '질문을 입력하거나 추천 질문을 누르면 즉시 AI Agent 화면에서 분석을 시작합니다.'}
       </p>
 
       <div className="flex flex-wrap gap-1.5">
@@ -149,9 +82,8 @@ function CopilotSidePanel({
           <button
             key={q}
             type="button"
-            disabled={loading}
-            onClick={() => onSubmit(q)}
-            className="rounded-full border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-left text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+            onClick={() => onAskAgent(q)}
+            className="rounded-full border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-left text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
           >
             {q}
           </button>
@@ -161,7 +93,7 @@ function CopilotSidePanel({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onSubmit(question);
+          onAskAgent(question);
         }}
         className="space-y-2"
       >
@@ -170,37 +102,23 @@ function CopilotSidePanel({
           maxLength={1000}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="예: 영업이익률 10% 이상 기업 찾아줘"
+          placeholder="예: 삼성전자 수익성 분석해줘"
           className="fs-input w-full rounded-lg p-2.5 text-xs"
         />
         <button
           type="submit"
-          disabled={loading || !question.trim()}
+          disabled={!question.trim()}
           className="fs-btn-primary w-full rounded-lg py-2 text-xs font-semibold disabled:opacity-50"
         >
-          {loading ? 'AI 분석 실행 중...' : 'Copilot에게 물어보기'}
+          AI Agent에서 물어보기 →
         </button>
       </form>
-
-      {error && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-          {error}
-        </div>
-      )}
-
-      {response && (
-        <InlineAgentResult
-          response={response}
-          onInspectEvidence={onInspectEvidence}
-          onOpenFullAgent={onOpenFullAgent}
-        />
-      )}
     </aside>
   );
 }
 
 /**
- * 시안 A~D 전환, [원문|만|억|조] 표시 단위 전환 및 무깜빡임 재조회를 지원하는 기업 탐색 페이지
+ * 시안 A~D 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -215,9 +133,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const { state, lastData, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
   );
-  const inlineAgentApi = useApi<[AgentRequest], AgentResponse>(
-    (req, signal) => apiClient.agent(req, signal)
-  );
 
   const runSearch = useCallback(
     (req: SearchRequest) => {
@@ -231,14 +146,13 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     runSearch({});
   }, [runSearch]);
 
-  const runInlineAgent = (rawQuestion: string) => {
+  /**
+   * 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 자동 질의 실행
+   */
+  const goToAgentWithQuestion = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
-    if (!trimmed || inlineAgentApi.state.kind === 'loading') return;
-    setAgentInput(trimmed);
-    void inlineAgentApi.execute({
-      question: trimmed,
-      context: { corp_codes: selectedCodes.slice(0, 5), last_intent: null },
-    });
+    if (!trimmed) return;
+    navigate('/agent', { state: { pendingQuestion: trimmed } });
   };
 
   const handleSortChange = (key: Sort['key']) => {
@@ -270,7 +184,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const viewKind: RequestViewKind = displayData ? pageState(displayData) : state.kind;
   const totalPages = displayData ? Math.max(1, Math.ceil(displayData.total / displayData.page_size)) : 1;
 
-  // 금액 표시 단위(원문/만/억/조) 전환 버튼 그룹
   const scaleToggle = (
     <div
       role="group"
@@ -295,7 +208,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 
   return (
     <section className="space-y-6">
-      {/* 상단 타이틀 + 단위 전환 + 선택 기업 비교 CTA */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           {theme === 'd' && (
@@ -358,7 +270,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                 <button
                   key={q}
                   type="button"
-                  onClick={() => navigate('/agent')}
+                  onClick={() => goToAgentWithQuestion(q)}
                   className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700 hover:border-blue-300 hover:text-blue-700"
                 >
                   {q}
@@ -378,30 +290,21 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </div>
       )}
 
-      {/* 시안 C: 중앙 압도적 AI 커맨드 허브 */}
+      {/* 시안 C: 중앙 압도적 AI 커맨드 허브 (질문 시 즉시 /agent로 이동) */}
       {theme === 'c' && (
         <div
           className="fs-card space-y-4 border-indigo-200 p-6"
           style={{ background: 'linear-gradient(135deg, #ffffff 0%, #eef2ff 55%, #eff6ff 100%)' }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">AI COMMAND HUB</span>
-              <span className="text-sm font-bold text-slate-900">자연어 한 줄로 검색·비교·분석 즉시 실행</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/agent')}
-              className="fs-accent-link text-xs font-semibold hover:underline"
-            >
-              전체 대화 이력 보기 →
-            </button>
+          <div className="flex items-center gap-2">
+            <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">AI COMMAND HUB</span>
+            <span className="text-sm font-bold text-slate-900">자연어 한 줄로 AI Agent 즉시 실행</span>
           </div>
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              runInlineAgent(agentInput);
+              goToAgentWithQuestion(agentInput);
             }}
             className="flex flex-col gap-2 sm:flex-row"
           >
@@ -410,15 +313,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
               maxLength={1000}
               value={agentInput}
               onChange={(e) => setAgentInput(e.target.value)}
-              placeholder="무엇이든 물어보세요 (예: 영업이익률 10% 이상이면서 최근 3기간 매출 증가 기업)"
+              placeholder="무엇이든 물어보세요 (예: 삼성전자 수익성 분석해줘)"
               className="fs-input flex-1 rounded-xl px-4 py-3 text-sm shadow-xs"
             />
             <button
               type="submit"
-              disabled={inlineAgentApi.state.kind === 'loading' || !agentInput.trim()}
+              disabled={!agentInput.trim()}
               className="fs-btn-primary rounded-xl px-6 py-3 text-sm font-bold shadow-sm disabled:opacity-50"
             >
-              {inlineAgentApi.state.kind === 'loading' ? '실행 중...' : 'AI 실행'}
+              AI Agent에서 실행 →
             </button>
           </form>
 
@@ -428,37 +331,24 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
               <button
                 key={q}
                 type="button"
-                onClick={() => runInlineAgent(q)}
+                onClick={() => goToAgentWithQuestion(q)}
                 className="rounded-full border border-indigo-200 bg-white px-3 py-1 font-medium text-indigo-700 hover:bg-indigo-50"
               >
                 {q}
               </button>
             ))}
           </div>
-
-          {inlineAgentApi.state.kind === 'error' && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-              {inlineAgentApi.state.message}
-            </div>
-          )}
-          {inlineAgentApi.state.kind === 'success' && (
-            <InlineAgentResult
-              response={inlineAgentApi.state.data}
-              onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-              onOpenFullAgent={() => navigate('/agent')}
-            />
-          )}
         </div>
       )}
 
-      {/* 시안 D: 기존 스튜디오 스타일 유지 + AI Agent 커맨드 바 전면 배치 */}
+      {/* 시안 D: 기존 스튜디오 스타일 유지 + AI Agent 직행 커맨드 바 */}
       {theme === 'd' && (
         <div className="fs-card space-y-3 border-indigo-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">STUDIO AI</span>
               <span className="text-xs font-semibold text-slate-700">
-                탐색 중인 데이터에 대해 바로 AI Agent를 호출하세요
+                질문을 입력하면 AI Agent 화면으로 바로 연결되어 분석을 시작합니다
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -466,7 +356,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                 <button
                   key={q}
                   type="button"
-                  onClick={() => runInlineAgent(q)}
+                  onClick={() => goToAgentWithQuestion(q)}
                   className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                 >
                   {q}
@@ -478,7 +368,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              runInlineAgent(agentInput);
+              goToAgentWithQuestion(agentInput);
             }}
             className="flex flex-col gap-2 sm:flex-row"
           >
@@ -492,29 +382,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
             />
             <button
               type="submit"
-              disabled={inlineAgentApi.state.kind === 'loading' || !agentInput.trim()}
+              disabled={!agentInput.trim()}
               className="fs-btn-primary rounded-lg px-5 py-2 text-sm font-semibold disabled:opacity-50"
             >
-              {inlineAgentApi.state.kind === 'loading' ? '분석 중...' : 'AI 실행'}
+              AI Agent로 이동 →
             </button>
           </form>
-
-          {inlineAgentApi.state.kind === 'error' && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
-              {inlineAgentApi.state.message}
-            </div>
-          )}
-          {inlineAgentApi.state.kind === 'success' && (
-            <InlineAgentResult
-              response={inlineAgentApi.state.data}
-              onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-              onOpenFullAgent={() => navigate('/agent')}
-            />
-          )}
         </div>
       )}
 
-      {/* 시안 A(고정): 좌측 필터 사이드바 / 시안 B: 좌측 탐색 + 우측 AI 코파일럿 스플릿 / 시안 C,D: 상단 필터 */}
       <div
         className={
           theme === 'a'
@@ -698,12 +574,8 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
             selectedCodes={selectedCodes}
             question={agentInput}
             setQuestion={setAgentInput}
-            loading={inlineAgentApi.state.kind === 'loading'}
-            error={inlineAgentApi.state.kind === 'error' ? inlineAgentApi.state.message : undefined}
-            response={inlineAgentApi.state.kind === 'success' ? inlineAgentApi.state.data : undefined}
-            onSubmit={runInlineAgent}
-            onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-            onOpenFullAgent={() => navigate('/agent')}
+            loading={false}
+            onAskAgent={goToAgentWithQuestion}
           />
         )}
       </div>
@@ -718,5 +590,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 실시간 [원문|만|억|조] 표시 단위 전환과 재조회 무깜빡임, 4종 AI 시안 비교를 지원하는 탐색 페이지
+ * 탐색 화면에서 AI 질문 시 즉시 /agent로 직행해 일원화된 Agent 경험을 제공하는 탐색 페이지
  */
