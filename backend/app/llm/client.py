@@ -1,12 +1,15 @@
 """공용 LLMClient 계약의 OpenAI Responses API 어댑터."""
 
+import asyncio
 import json
 import time
+from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NoReturn, cast
 
 from jsonschema.exceptions import SchemaError, ValidationError
 from jsonschema.validators import validator_for
-from openai import APIError, APIResponseValidationError, APITimeoutError, OpenAI
+from openai import APIError, APIResponseValidationError, APITimeoutError, AsyncOpenAI
 from openai.types.responses import Response, ResponseInputParam
 
 from app.core.config import Settings
@@ -18,13 +21,16 @@ _MAX_CALL_SECONDS = 20.0
 class OpenAILLMClient:
     """재무 분석 생성기와 Agent 계획기가 함께 쓰는 구조화 응답 클라이언트."""
 
-    def __init__(self, settings: Settings, *, sdk: OpenAI | None = None) -> None:
-        """모델과 키를 설정에서 읽고, 설정이 없으면 호출 시 오류로 전달한다."""
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        sdk_factory: Callable[[], AsyncOpenAI] | None = None,
+    ) -> None:
+        """모델과 키를 설정에서 읽고 필요하면 테스트용 SDK 팩터리를 받는다."""
         self._model = settings.llm_model.strip()
-        api_key = settings.llm_api_key.strip()
-        self._sdk = sdk
-        if self._sdk is None and api_key and self._model:
-            self._sdk = OpenAI(api_key=api_key)
+        self._api_key = settings.llm_api_key.strip()
+        self._sdk_factory = sdk_factory
 
     def complete_json(
         self, messages: list[dict[str, str]], schema: dict, deadline: float
@@ -32,7 +38,7 @@ class OpenAILLMClient:
         """공유 기한 안에서 한 번 호출하고 JSON 객체를 요청 스키마로 재검증한다."""
         call_deadline = min(deadline, time.monotonic() + _MAX_CALL_SECONDS)
         _remaining_seconds(call_deadline)
-        if self._sdk is None or not self._model:
+        if not self._model or (self._sdk_factory is None and not self._api_key):
             raise LLMProviderError("LLM API 키 또는 모델이 설정되지 않았습니다.")
 
         validator = validator_for(schema)
@@ -44,22 +50,8 @@ class OpenAILLMClient:
             ) from None
 
         try:
-            # 재시도 예산은 호출자가 공유하므로 SDK는 여기서 재시도하지 않는다.
-            response = self._sdk.with_options(max_retries=0).responses.create(
-                model=self._model,
-                input=cast(ResponseInputParam, messages),
-                text={
-                    "format": {
-                        "type": "json_schema",
-                        "name": "finsight_response",
-                        "strict": True,
-                        "schema": schema,
-                    }
-                },
-                store=False,
-                timeout=_remaining_seconds(call_deadline),
-            )
-        except APITimeoutError:
+            response = _run_request(self._request(messages, schema, call_deadline))
+        except (APITimeoutError, TimeoutError):
             raise LLMTimeoutError("LLM 호출 시간이 초과되었습니다.") from None
         except (APIResponseValidationError, json.JSONDecodeError):
             raise LLMInvalidOutputError("LLM 응답 형식이 올바르지 않습니다.") from None
@@ -76,6 +68,45 @@ class OpenAILLMClient:
             ) from None
         _remaining_seconds(call_deadline)
         return result
+
+    async def _request(
+        self, messages: list[dict[str, str]], schema: dict, deadline: float
+    ) -> Response:
+        """전체 기한에 도달하면 HTTP 요청을 취소하고 SDK 연결을 정리한다."""
+        # SDK의 개별 읽기 타임아웃은 조각이 올 때마다 갱신되므로 호출 전체를 감싼다.
+        async with asyncio.timeout(_remaining_seconds(deadline)):
+            sdk = (
+                self._sdk_factory()
+                if self._sdk_factory is not None
+                else AsyncOpenAI(api_key=self._api_key)
+            )
+            # 호출마다 같은 이벤트 루프에서 SDK를 열고 닫아 연결의 루프 간 재사용을 피한다.
+            async with sdk:
+                # 요청 전체의 재시도 예산은 상위 호출자가 관리한다.
+                return await sdk.with_options(max_retries=0).responses.create(
+                    model=self._model,
+                    input=cast(ResponseInputParam, messages),
+                    text={
+                        "format": {
+                            "type": "json_schema",
+                            "name": "finsight_response",
+                            "strict": True,
+                            "schema": schema,
+                        }
+                    },
+                    store=False,
+                    timeout=_remaining_seconds(deadline),
+                )
+
+
+def _run_request(request: Coroutine[Any, Any, Response]) -> Response:
+    """동기 계약을 유지하며 현재 스레드의 루프가 이미 실행 중이면 별도 루프를 사용한다."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(request)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(asyncio.run, request).result()
 
 
 def _remaining_seconds(deadline: float) -> float:
