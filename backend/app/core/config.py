@@ -69,10 +69,6 @@ class Settings(BaseSettings):
         return self.processed_dir / "finsight.db"
 
     @property
-    def parquet_path(self) -> Path:
-        return self.processed_dir / "financials.parquet"
-
-    @property
     def quality_report_path(self) -> Path:
         return self.processed_dir / "quality_report.json"
 
