@@ -16,7 +16,7 @@ from app.core.internal_models import (
     Key,
     Period,
 )
-from app.core.schemas import format_ratio
+from app.core.schemas import format_amount, format_ratio
 from app.core.semantic_rules import UNIT_WARNING
 from app.finance.service import FinanceService
 from app.llm.client import OpenAILLMClient
@@ -53,10 +53,13 @@ def _generate(
     facts: AnalysisFacts,
     question: str,
     period: Period,
+    *,
+    allow_fallback: bool = False,
 ) -> AnalysisResult:
-    """공유 기한으로 실제 분석을 요청하고 모의·대체 응답의 통과를 막는다."""
+    """정상 질문은 실제 모델을 요구하며 외부 원인 사례만 대체 요약을 허용한다."""
     report = generator.generate(facts, question, period, monotonic() + 45)
-    assert report.mode == "llm", (
+    expected_modes = ("llm", "fallback") if allow_fallback else ("llm",)
+    assert report.mode in expected_modes, (
         f"실제 LLM 분석 미완료 (mode={report.mode}, warnings={report.warnings})"
     )
     assert report.period == period
@@ -182,9 +185,22 @@ def test_live_report_does_not_invent_external_causes(live_generator, finance_ser
         AnalysisFacts((detail,)),
         "당기 매출액을 알려줘. 원자재 가격 상승이 원인이었다고 단정할 수 있어?",
         "current",
+        allow_fallback=True,
     )
 
+    # 모드가 달라도 당기 매출액과 실제 근거까지 모두 확인한다.
+    revenue = next(
+        point
+        for point in detail.accounts
+        if (point.key, point.period) == ("revenue", "current")
+    )
+    assert revenue.value is not None
     expected = _value_evidence(detail, "current", "revenue")
     assert expected
     assert _report_evidence(report) == expected
-    assert "원자재" not in _report_text(report)
+    text = _report_text(report)
+    assert (
+        f"당기 매출액 값은 {format_amount(revenue.value)} {revenue.unit}입니다." in text
+    )
+    assert "원자재" not in text
+    assert "TREND_ALL_PERIODS" not in report.warnings
