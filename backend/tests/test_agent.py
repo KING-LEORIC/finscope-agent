@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from app.agent.router import AgentRouter
 from app.agent.service import AgentService
-from app.api.agent import router as agent_router
 from app.api.deps import get_agent_service, get_ready_state
 from app.core.errors import DataNotReadyError, InternalDomainError, LLMTimeoutError
 from app.core.internal_models import (
@@ -380,9 +379,7 @@ def test_agent_does_not_log_sensitive_question(
 
 
 def _build_agent_test_app():
-    app = create_app()
-    app.include_router(agent_router)
-    return app
+    return create_app(run_startup=False)
 
 
 def test_agent_route_200_422_503_500(
