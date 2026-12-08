@@ -1,24 +1,23 @@
-// 검색 조건 유지, 페이지 전환, 터미널 프리뷰 및 근거 모달 상태 관리 목적
+// 검색 조건 유지, 페이지 전환, 인라인 AI 질의 및 근거 모달 상태 관리 목적
 import { useCallback, useEffect, useState } from 'react';
-// 비교 화면 이동, 상세 이동 및 현재 테마 수신 목적
+// 비교 화면 이동, Agent 이동 및 현재 테마 수신 목적
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
-// 계약 검증 기반 검색 API, 값 추출, 차트 변환 및 상태 판별 헬퍼 참조 목적
-import { apiClient, chartPoints, findValue, pageState } from '../api/client';
+// 계약 검증 기반 검색·Agent API, 패널 판별 및 상태 판별 헬퍼 참조 목적
+import { agentPanels, apiClient, pageState } from '../api/client';
 // 요청 취소·stale 응답 방어 훅 사용 목적
 import { useApi } from '../hooks/useApi';
 // 탐색 화면 조합 컴포넌트 참조 목적
 import { FilterPanel } from '../components/FilterPanel';
 import { FinanceTable } from '../components/FinanceTable';
+import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { RequestState, type RequestViewKind } from '../components/RequestState';
 import type { DesignTheme } from '../components/Layout';
-// 정밀 문자열 포맷터 참조 목적
-import { formatStatusReason, formatValue } from '../utils/formatters';
 // 계약 타입 참조 목적
-import type { Key, MetricKey, Period, SearchRequest, SearchResult, SearchRow, Sort } from '../api/types';
+import type { AgentRequest, AgentResponse, MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
- * 시안 A(핀테크 2단), 시안 B(다크 터미널), 시안 C(카드 보드), 시안 D(스튜디오 워크스페이스)를 전환 제공하는 탐색 페이지
+ * 시안 A(고정)와 AI Agent가 전면에 배치된 시안 B(우측 코파일럿)·시안 C(커맨드 허브)·시안 D(스튜디오 AI)를 전환하는 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -36,233 +35,164 @@ const METRIC_LABELS: Record<MetricKey, string> = {
 };
 
 const QUICK_PROMPTS = [
-  '영업이익이 꾸준히 증가한 기업',
+  '영업이익률 10% 이상 기업 찾아줘',
   '부채비율이 100% 이하인 기업',
-  '영업이익률 10% 이상 기업',
+  '삼성전자 수익성 분석해줘',
 ];
 
 /**
- * 시안 B 우측 패널에서 선택 기업의 3기간 매출·영업이익 미니 막대와 6대 지표를 즉시 보여주는 터미널 인스펙터
+ * 시안 B/C/D에서 페이지 이동 없이 바로 실행되는 인라인 AI Agent 응답 카드
  */
-function TerminalInspector({
-  row,
-  period,
+function InlineAgentResult({
+  response,
   onInspectEvidence,
+  onOpenFullAgent,
 }: {
-  row: SearchRow;
-  period: Period;
+  response: AgentResponse;
   onInspectEvidence: (title: string, ids: string[]) => void;
+  onOpenFullAgent: () => void;
 }) {
-  const revSeries = row.series.find((s) => s.key === 'revenue');
-  const bars = revSeries ? chartPoints(revSeries) : [];
-  const maxY = Math.max(1, ...bars.map((b) => Math.abs(b.y ?? 0)));
-
-  const items: Array<{ key: Key; label: string }> = [
-    { key: 'revenue', label: '매출액' },
-    { key: 'operating_income', label: '영업이익' },
-    { key: 'operating_margin', label: '영업이익률' },
-    { key: 'net_margin', label: '순이익률' },
-    { key: 'debt_ratio', label: '부채비율' },
-    { key: 'roe', label: 'ROE' },
-  ];
+  const panels = agentPanels(response);
 
   return (
-    <aside className="fs-card sticky top-20 space-y-4 p-4">
-      <div className="flex items-start justify-between border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
-        <div>
-          <span className="rounded bg-cyan-500/15 px-2 py-0.5 text-[10px] font-bold text-cyan-400">
-            QUICK INSPECTOR
+    <div className="fs-card space-y-3 border-indigo-200 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">AI 응답</span>
+          <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+            {response.intent} · {response.status}
           </span>
-          <h3 className="mt-1.5 text-base font-bold">{row.company.corp_name}</h3>
-          <p className="fs-muted text-xs">
-            {row.company.stock_code} · {row.company.fs_div} · {row.company.currency}
-          </p>
         </div>
-        <Link
-          to={`/companies/${row.company.corp_code}`}
-          className="fs-btn-primary rounded-md px-2.5 py-1 text-xs font-semibold"
+        <button
+          type="button"
+          onClick={onOpenFullAgent}
+          className="fs-accent-link text-xs font-semibold hover:underline"
         >
-          전체 상세 →
-        </Link>
+          전체 대화창에서 계속 →
+        </button>
       </div>
 
-      <div className="space-y-2">
-        <p className="fs-muted text-[11px] font-semibold uppercase tracking-wider">3기간 매출 추이</p>
-        <div className="grid grid-cols-3 gap-2 pt-1">
-          {bars.map((b) => {
-            const pct = b.y !== null ? Math.max(12, Math.round((Math.abs(b.y) / maxY) * 100)) : 8;
-            return (
-              <div key={b.period} className="flex flex-col items-center gap-1">
-                <div className="fs-subtle flex h-20 w-full items-end rounded p-1">
-                  <div
-                    className="w-full rounded-sm transition-all"
-                    style={{
-                      height: `${pct}%`,
-                      backgroundColor: b.y !== null ? 'var(--fs-accent)' : 'var(--fs-border)',
-                    }}
-                  />
-                </div>
-                <span className="fs-muted text-[10px]">{b.label}</span>
-                <span className="fs-num font-mono text-[10px]">{b.original.value ?? 'N/A'}</span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      <p className="text-sm text-slate-800">{response.message}</p>
 
-      <div className="space-y-2 border-t pt-3" style={{ borderColor: 'var(--fs-border)' }}>
-        {items.map((it) => {
-          const val = findValue(row.values, it.key, period);
-          return (
-            <div key={it.key} className="flex items-center justify-between text-xs">
-              <span className="fs-muted">{it.label}</span>
-              <div className="flex items-center gap-2">
-                <span className="fs-num font-mono font-semibold">{formatValue(val)}</span>
-                {val && val.evidence_ids.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onInspectEvidence(`${row.company.corp_name} · ${it.label}`, val.evidence_ids)}
-                    className="fs-accent-link text-[11px] hover:underline"
-                  >
-                    근거
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </aside>
-  );
-}
+      {panels.includes('search') && response.search && (
+        <p className="fs-muted text-xs">
+          검색 매칭 {response.search.total}건 중 상위 {response.search.rows.length}건 확인됨
+        </p>
+      )}
 
-/**
- * 시안 C 전용 3열 리서치 카드 그리드 뷰
- */
-function ResearchCardGrid({
-  rows,
-  period,
-  selectedCodes,
-  onToggleSelect,
-  onInspectEvidence,
-}: {
-  rows: SearchRow[];
-  period: Period;
-  selectedCodes: string[];
-  onToggleSelect: (corpCode: string) => void;
-  onInspectEvidence: (title: string, ids: string[]) => void;
-}) {
-  return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-      {rows.map((row) => {
-        const checked = selectedCodes.includes(row.company.corp_code);
-        const rev = findValue(row.values, 'revenue', period);
-        const opm = findValue(row.values, 'operating_margin', period);
-        const debt = findValue(row.values, 'debt_ratio', period);
-        const roe = findValue(row.values, 'roe', period);
-        const revSeries = row.series.find((s) => s.key === 'revenue');
-        const bars = revSeries ? chartPoints(revSeries) : [];
-        const maxY = Math.max(1, ...bars.map((b) => Math.abs(b.y ?? 0)));
-
-        return (
-          <article key={row.company.corp_code} className="fs-card flex flex-col justify-between p-5 transition-transform hover:-translate-y-0.5">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Link to={`/companies/${row.company.corp_code}`} className="text-base font-bold hover:underline">
-                    {row.company.corp_name}
-                  </Link>
-                  <span className="fs-muted text-xs">{row.company.stock_code}</span>
-                </div>
-                <span
-                  className="mt-1 inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium"
-                  style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
-                >
-                  {row.company.fs_div} · {row.company.currency}
-                </span>
-              </div>
-
-              <label className="flex items-center gap-1.5 text-xs">
-                <input
-                  type="checkbox"
-                  aria-label={`${row.company.corp_name} 비교 선택`}
-                  checked={checked}
-                  disabled={!checked && selectedCodes.length >= 5}
-                  onChange={() => onToggleSelect(row.company.corp_code)}
-                  className="h-4 w-4 rounded accent-zinc-900"
-                />
-                <span className="fs-muted">비교</span>
-              </label>
-            </div>
-
-            <div className="my-4 border-y py-3" style={{ borderColor: 'var(--fs-border)' }}>
-              <p className="fs-muted text-xs">매출액</p>
-              <p className="fs-num mt-0.5 font-mono text-xl font-extrabold tracking-tight">
-                {formatValue(rev)}
-              </p>
-              {formatStatusReason(rev) && (
-                <span className="text-[11px] text-amber-600">{formatStatusReason(rev)}</span>
-              )}
-
-              <div className="mt-3 flex h-8 items-end gap-1.5">
-                {bars.map((b) => {
-                  const h = b.y !== null ? Math.max(20, Math.round((Math.abs(b.y) / maxY) * 100)) : 12;
-                  return (
-                    <div
-                      key={b.period}
-                      title={`${b.label}: ${b.original.value ?? 'N/A'}`}
-                      className="flex-1 rounded-t-sm"
-                      style={{
-                        height: `${h}%`,
-                        backgroundColor: b.y !== null ? 'var(--fs-accent)' : 'var(--fs-border)',
-                        opacity: b.period === 'current' ? 1 : 0.45,
-                      }}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 text-xs">
-              <div>
-                <p className="fs-muted">영업이익률</p>
-                <p className="fs-num font-mono font-semibold">{formatValue(opm)}</p>
-              </div>
-              <div>
-                <p className="fs-muted">부채비율</p>
-                <p className="fs-num font-mono font-semibold">{formatValue(debt)}</p>
-              </div>
-              <div>
-                <p className="fs-muted">ROE</p>
-                <p className="fs-num font-mono font-semibold">{formatValue(roe)}</p>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center justify-between pt-2">
-              {rev && rev.evidence_ids.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onInspectEvidence(`${row.company.corp_name} · 매출액`, rev.evidence_ids)}
-                  className="fs-muted text-xs hover:underline"
-                >
-                  매출 근거 보기
-                </button>
-              ) : (
-                <span />
-              )}
-              <Link to={`/companies/${row.company.corp_code}`} className="fs-accent-link text-xs font-semibold hover:underline">
-                상세 리포트 →
-              </Link>
-            </div>
-          </article>
-        );
-      })}
+      {panels.includes('analysis') && response.analysis && (
+        <AnalysisPanel analysis={response.analysis} onInspectEvidence={onInspectEvidence} />
+      )}
     </div>
   );
 }
 
 /**
- * 4가지 시안(대시보드/터미널/카드보드/스튜디오)을 실시간 전환해 팀 내 비교를 지원하는 탐색 페이지
+ * 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 실시간 질의를 처리하는 AI 코파일럿 사이드 패널
+ */
+function CopilotSidePanel({
+  selectedCodes,
+  question,
+  setQuestion,
+  loading,
+  error,
+  response,
+  onSubmit,
+  onInspectEvidence,
+  onOpenFullAgent,
+}: {
+  selectedCodes: string[];
+  question: string;
+  setQuestion: (q: string) => void;
+  loading: boolean;
+  error?: string;
+  response?: AgentResponse;
+  onSubmit: (q: string) => void;
+  onInspectEvidence: (title: string, ids: string[]) => void;
+  onOpenFullAgent: () => void;
+}) {
+  return (
+    <aside className="fs-card sticky top-20 flex flex-col gap-4 p-4">
+      <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
+        <div>
+          <div className="flex items-center gap-1.5">
+            <span className="h-2 w-2 rounded-full bg-indigo-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">FinSight Copilot</span>
+          </div>
+          <h2 className="mt-1 text-base font-bold">AI 재무 어시스턴트</h2>
+        </div>
+        <button
+          type="button"
+          onClick={onOpenFullAgent}
+          className="fs-accent-link text-xs font-semibold hover:underline"
+        >
+          확대 →
+        </button>
+      </div>
+
+      <p className="fs-muted text-xs">
+        {selectedCodes.length > 0
+          ? `선택된 ${selectedCodes.length}개 기업(${selectedCodes.join(', ')}) 문맥으로 질문할 수 있습니다.`
+          : '표에서 기업을 체크하거나 자연어로 바로 조건 검색·비교·분석을 실행하세요.'}
+      </p>
+
+      <div className="flex flex-wrap gap-1.5">
+        {QUICK_PROMPTS.map((q) => (
+          <button
+            key={q}
+            type="button"
+            disabled={loading}
+            onClick={() => onSubmit(q)}
+            className="rounded-full border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-left text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+          >
+            {q}
+          </button>
+        ))}
+      </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onSubmit(question);
+        }}
+        className="space-y-2"
+      >
+        <textarea
+          rows={3}
+          maxLength={1000}
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          placeholder="예: 영업이익률 10% 이상 기업 찾아줘"
+          className="fs-input w-full rounded-lg p-2.5 text-xs"
+        />
+        <button
+          type="submit"
+          disabled={loading || !question.trim()}
+          className="fs-btn-primary w-full rounded-lg py-2 text-xs font-semibold disabled:opacity-50"
+        >
+          {loading ? 'AI 분석 실행 중...' : 'Copilot에게 물어보기'}
+        </button>
+      </form>
+
+      {error && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+          {error}
+        </div>
+      )}
+
+      {response && (
+        <InlineAgentResult
+          response={response}
+          onInspectEvidence={onInspectEvidence}
+          onOpenFullAgent={onOpenFullAgent}
+        />
+      )}
+    </aside>
+  );
+}
+
+/**
+ * 시안 A(고정) 및 AI Agent 특화 시안 B/C/D를 전환 제공하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -271,10 +201,13 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 
   const [lastRequest, setLastRequest] = useState<SearchRequest>({});
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
-  const [previewRow, setPreviewRow] = useState<SearchRow | null>(null);
+  const [agentInput, setAgentInput] = useState('');
 
   const { state, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
+  );
+  const inlineAgentApi = useApi<[AgentRequest], AgentResponse>(
+    (req, signal) => apiClient.agent(req, signal)
   );
 
   const runSearch = useCallback(
@@ -289,13 +222,18 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     runSearch({});
   }, [runSearch]);
 
-  useEffect(() => {
-    if (state.kind === 'success' && state.data.rows.length > 0) {
-      setPreviewRow(state.data.rows[0]);
-    } else {
-      setPreviewRow(null);
-    }
-  }, [state]);
+  /**
+   * 시안 B/C/D 인라인 AI 입력창에서 즉시 /api/v1/agent/query 호출
+   */
+  const runInlineAgent = (rawQuestion: string) => {
+    const trimmed = rawQuestion.trim();
+    if (!trimmed || inlineAgentApi.state.kind === 'loading') return;
+    setAgentInput(trimmed);
+    void inlineAgentApi.execute({
+      question: trimmed,
+      context: { corp_codes: selectedCodes.slice(0, 5), last_intent: null },
+    });
+  };
 
   const handleSortChange = (key: Sort['key']) => {
     const currentSort = state.kind === 'success' ? state.data.applied.sort : undefined;
@@ -325,12 +263,12 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 
   return (
     <section className="space-y-6">
-      {/* 상단 타이틀 (시안 D는 스튜디오 영문 아이브로우 + 블루 포인트 제목 강조) */}
+      {/* 상단 타이틀 + 선택 기업 비교 CTA */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           {theme === 'd' && (
             <p className="mb-1 text-[11px] font-semibold tracking-widest text-indigo-500">
-              — DART FINANCIALS, ORGANIZED
+              — AI-POWERED DART WORKSPACE
             </p>
           )}
           <h1 className="text-2xl font-extrabold tracking-tight">
@@ -352,7 +290,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </Link>
       </div>
 
-      {/* 시안 A: 참고 이미지(01_explore.webp) 스타일 AI 자연어 검색 히어로 배너 */}
+      {/* 시안 A (고정): 참고 이미지 스타일 AI 자연어 검색 히어로 배너 */}
       {theme === 'a' && (
         <div
           className="fs-card grid grid-cols-1 gap-4 p-5 lg:grid-cols-[1fr_260px]"
@@ -405,51 +343,173 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </div>
       )}
 
-      {/* 시안 C: 모던 리서치 보드용 빠른 세그먼트 필터 바 */}
+      {/* 시안 C: 중앙 압도적 AI 커맨드 허브 (질의 시 즉시 인라인 AI 응답 카드 펼침) */}
       {theme === 'c' && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => runSearch({})}
-            className="fs-btn-primary rounded-full px-4 py-1.5 text-xs font-semibold"
+        <div
+          className="fs-card space-y-4 border-indigo-200 p-6"
+          style={{ background: 'linear-gradient(135deg, #ffffff 0%, #eef2ff 55%, #eff6ff 100%)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">AI COMMAND HUB</span>
+              <span className="text-sm font-bold text-slate-900">자연어 한 줄로 검색·비교·분석 즉시 실행</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/agent')}
+              className="fs-accent-link text-xs font-semibold hover:underline"
+            >
+              전체 대화 이력 보기 →
+            </button>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              runInlineAgent(agentInput);
+            }}
+            className="flex flex-col gap-2 sm:flex-row"
           >
-            전체 기업
-          </button>
-          <button
-            type="button"
-            onClick={() => runSearch({ fs_div: 'CFS' })}
-            className="fs-input rounded-full px-4 py-1.5 text-xs font-medium hover:opacity-80"
-          >
-            연결 재무제표 (CFS)
-          </button>
-          <button
-            type="button"
-            onClick={() => runSearch({ fs_div: 'OFS' })}
-            className="fs-input rounded-full px-4 py-1.5 text-xs font-medium hover:opacity-80"
-          >
-            별도 재무제표 (OFS)
-          </button>
-          <button
-            type="button"
-            onClick={() => runSearch({ filters: [{ key: 'operating_margin', op: 'gte', value: '10' }] })}
-            className="fs-input rounded-full px-4 py-1.5 text-xs font-medium hover:opacity-80"
-          >
-            영업이익률 10% 이상
-          </button>
+            <input
+              type="text"
+              maxLength={1000}
+              value={agentInput}
+              onChange={(e) => setAgentInput(e.target.value)}
+              placeholder="무엇이든 물어보세요 (예: 영업이익률 10% 이상이면서 최근 3기간 매출 증가 기업)"
+              className="fs-input flex-1 rounded-xl px-4 py-3 text-sm shadow-xs"
+            />
+            <button
+              type="submit"
+              disabled={inlineAgentApi.state.kind === 'loading' || !agentInput.trim()}
+              className="fs-btn-primary rounded-xl px-6 py-3 text-sm font-bold shadow-sm disabled:opacity-50"
+            >
+              {inlineAgentApi.state.kind === 'loading' ? '실행 중...' : 'AI 실행'}
+            </button>
+          </form>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="fs-muted font-medium">빠른 질문:</span>
+            {QUICK_PROMPTS.map((q) => (
+              <button
+                key={q}
+                type="button"
+                onClick={() => runInlineAgent(q)}
+                className="rounded-full border border-indigo-200 bg-white px-3 py-1 font-medium text-indigo-700 hover:bg-indigo-50"
+              >
+                {q}
+              </button>
+            ))}
+          </div>
+
+          {inlineAgentApi.state.kind === 'error' && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              {inlineAgentApi.state.message}
+            </div>
+          )}
+          {inlineAgentApi.state.kind === 'success' && (
+            <InlineAgentResult
+              response={inlineAgentApi.state.data}
+              onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+              onOpenFullAgent={() => navigate('/agent')}
+            />
+          )}
         </div>
       )}
 
-      <div className={theme === 'a' ? 'grid grid-cols-1 gap-6 lg:grid-cols-[290px_1fr] lg:items-start' : 'space-y-6'}>
-        <div className={theme === 'a' ? 'lg:sticky lg:top-20' : ''}>
-          <FilterPanel
-            variant={theme === 'a' ? 'sidebar' : 'horizontal'}
-            disabled={state.kind === 'loading'}
-            onSearch={(req) => runSearch(req)}
-            onReset={() => runSearch({})}
-          />
+      {/* 시안 D: 기존 스튜디오 스타일 유지 + AI Agent 커맨드 바 전면 배치 */}
+      {theme === 'd' && (
+        <div className="fs-card space-y-3 border-indigo-200 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white">STUDIO AI</span>
+              <span className="text-xs font-semibold text-slate-700">
+                탐색 중인 데이터에 대해 바로 AI Agent를 호출하세요
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {QUICK_PROMPTS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => runInlineAgent(q)}
+                  className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              runInlineAgent(agentInput);
+            }}
+            className="flex flex-col gap-2 sm:flex-row"
+          >
+            <input
+              type="text"
+              maxLength={1000}
+              value={agentInput}
+              onChange={(e) => setAgentInput(e.target.value)}
+              placeholder="AI Agent에게 조건 검색·비교·수익성 분석을 바로 요청하세요..."
+              className="fs-input flex-1 rounded-lg px-3.5 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={inlineAgentApi.state.kind === 'loading' || !agentInput.trim()}
+              className="fs-btn-primary rounded-lg px-5 py-2 text-sm font-semibold disabled:opacity-50"
+            >
+              {inlineAgentApi.state.kind === 'loading' ? '분석 중...' : 'AI 실행'}
+            </button>
+          </form>
+
+          {inlineAgentApi.state.kind === 'error' && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              {inlineAgentApi.state.message}
+            </div>
+          )}
+          {inlineAgentApi.state.kind === 'success' && (
+            <InlineAgentResult
+              response={inlineAgentApi.state.data}
+              onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+              onOpenFullAgent={() => navigate('/agent')}
+            />
+          )}
         </div>
+      )}
+
+      {/* 시안 A(고정): 좌측 필터 사이드바 / 시안 B: 좌측 탐색 + 우측 AI 코파일럿 스플릿 / 시안 C,D: 상단 필터 */}
+      <div
+        className={
+          theme === 'a'
+            ? 'grid grid-cols-1 gap-6 lg:grid-cols-[290px_1fr] lg:items-start'
+            : theme === 'b'
+              ? 'grid grid-cols-1 gap-6 xl:grid-cols-[1fr_360px] xl:items-start'
+              : 'space-y-6'
+        }
+      >
+        {theme === 'a' && (
+          <div className="lg:sticky lg:top-20">
+            <FilterPanel
+              variant="sidebar"
+              disabled={state.kind === 'loading'}
+              onSearch={(req) => runSearch(req)}
+              onReset={() => runSearch({})}
+            />
+          </div>
+        )}
 
         <div className="min-w-0 space-y-4">
+          {theme !== 'a' && (
+            <FilterPanel
+              variant="horizontal"
+              disabled={state.kind === 'loading'}
+              onSearch={(req) => runSearch(req)}
+              onReset={() => runSearch({})}
+            />
+          )}
+
           <RequestState
             kind={viewKind}
             errorMessage={state.kind === 'error' ? state.message : undefined}
@@ -464,7 +524,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           >
             {state.kind === 'success' && (
               <div className="space-y-4">
-                {/* 시안 D 전용 그라데이션 프라이머리 KPI 카드 + 6대 비율 KPI */}
                 {theme === 'd' ? (
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -536,7 +595,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   </>
                 )}
 
-                {/* 시안 D는 LIBRARY 헤더가 붙은 일체형 리스트 카드 */}
                 {theme === 'd' && (
                   <div className="fs-card flex items-center justify-between px-5 py-3.5">
                     <div>
@@ -552,46 +610,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   </div>
                 )}
 
-                {theme === 'c' ? (
-                  <ResearchCardGrid
-                    rows={state.data.rows}
-                    period={state.data.applied.period}
-                    selectedCodes={selectedCodes}
-                    onToggleSelect={onToggleSelect}
-                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                  />
-                ) : theme === 'b' ? (
-                  <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_320px] xl:items-start">
-                    <FinanceTable
-                      rows={state.data.rows}
-                      period={state.data.applied.period}
-                      selectedCodes={selectedCodes}
-                      sort={state.data.applied.sort}
-                      activePreviewCode={previewRow?.company.corp_code}
-                      onToggleSelect={onToggleSelect}
-                      onSortChange={handleSortChange}
-                      onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                      onPreviewRow={(row) => setPreviewRow(row)}
-                    />
-                    {previewRow && (
-                      <TerminalInspector
-                        row={previewRow}
-                        period={state.data.applied.period}
-                        onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  <FinanceTable
-                    rows={state.data.rows}
-                    period={state.data.applied.period}
-                    selectedCodes={selectedCodes}
-                    sort={state.data.applied.sort}
-                    onToggleSelect={onToggleSelect}
-                    onSortChange={handleSortChange}
-                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                  />
-                )}
+                <FinanceTable
+                  rows={state.data.rows}
+                  period={state.data.applied.period}
+                  selectedCodes={selectedCodes}
+                  sort={state.data.applied.sort}
+                  onToggleSelect={onToggleSelect}
+                  onSortChange={handleSortChange}
+                  onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                />
 
                 <div className="fs-card flex items-center justify-between px-4 py-2.5 text-sm">
                   <span className="fs-muted">
@@ -620,6 +647,21 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
             )}
           </RequestState>
         </div>
+
+        {/* 시안 B 전용: 우측 고정 실시간 AI 코파일럿 패널 */}
+        {theme === 'b' && (
+          <CopilotSidePanel
+            selectedCodes={selectedCodes}
+            question={agentInput}
+            setQuestion={setAgentInput}
+            loading={inlineAgentApi.state.kind === 'loading'}
+            error={inlineAgentApi.state.kind === 'error' ? inlineAgentApi.state.message : undefined}
+            response={inlineAgentApi.state.kind === 'success' ? inlineAgentApi.state.data : undefined}
+            onSubmit={runInlineAgent}
+            onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+            onOpenFullAgent={() => navigate('/agent')}
+          />
+        )}
       </div>
 
       <EvidenceModal
@@ -632,5 +674,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 4가지 상용 시안(핀테크 대시보드·터미널·카드 보드·스튜디오 워크스페이스)을 실시간 전환하는 탐색 페이지
+ * 시안 A는 고정하고 시안 B(우측 코파일럿)·C(커맨드 허브)·D(스튜디오 AI)에서 AI Agent를 즉시 실행할 수 있는 탐색 페이지
  */
