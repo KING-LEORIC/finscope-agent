@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 // 계약 검증 기반 검색·Agent API, 패널 판별 및 상태 판별 헬퍼 참조 목적
 import { agentPanels, apiClient, pageState } from '../api/client';
-// 요청 취소·stale 응답 방어 훅 사용 목적
+// 요청 취소·stale 응답 방어 및 직전 데이터 유지 훅 사용 목적
 import { useApi } from '../hooks/useApi';
 // 탐색 화면 조합 컴포넌트 참조 목적
 import { FilterPanel } from '../components/FilterPanel';
@@ -17,7 +17,7 @@ import type { DesignTheme } from '../components/Layout';
 import type { AgentRequest, AgentResponse, MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
- * 시안 A(고정)와 AI Agent가 전면에 배치된 시안 B(우측 코파일럿)·시안 C(커맨드 허브)·시안 D(스튜디오 AI)를 전환하는 탐색 페이지
+ * 시안 A(고정)와 AI Agent 특화 시안 B/C/D를 전환하며 재조회 중에도 기존 표·KPI를 고정 유지하는 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -192,7 +192,7 @@ function CopilotSidePanel({
 }
 
 /**
- * 시안 A(고정) 및 AI Agent 특화 시안 B/C/D를 전환 제공하는 기업 탐색 페이지
+ * 시안 A(고정) 및 AI Agent 특화 시안 B/C/D를 전환 제공하며 재조회 시 깜빡임을 막는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -203,7 +203,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [agentInput, setAgentInput] = useState('');
 
-  const { state, execute } = useApi<[SearchRequest], SearchResult>(
+  const { state, lastData, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
   );
   const inlineAgentApi = useApi<[AgentRequest], AgentResponse>(
@@ -222,9 +222,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     runSearch({});
   }, [runSearch]);
 
-  /**
-   * 시안 B/C/D 인라인 AI 입력창에서 즉시 /api/v1/agent/query 호출
-   */
   const runInlineAgent = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
     if (!trimmed || inlineAgentApi.state.kind === 'loading') return;
@@ -236,7 +233,8 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   };
 
   const handleSortChange = (key: Sort['key']) => {
-    const currentSort = state.kind === 'success' ? state.data.applied.sort : undefined;
+    const activeData = state.kind === 'success' ? state.data : lastData;
+    const currentSort = activeData?.applied.sort;
     const nextDirection: Sort['direction'] =
       currentSort?.key === key
         ? currentSort.direction === 'desc'
@@ -257,9 +255,12 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     runSearch({ ...lastRequest, page: nextPage });
   };
 
-  const viewKind: RequestViewKind = state.kind === 'success' ? pageState(state.data) : state.kind;
-  const totalPages =
-    state.kind === 'success' ? Math.max(1, Math.ceil(state.data.total / state.data.page_size)) : 1;
+  // 정렬·페이지 이동 등 재조회(loading) 중에는 직전 데이터(lastData)를 유지해 화면 전체 리프레시 깜빡임 방지
+  const displayData: SearchResult | null =
+    state.kind === 'success' ? state.data : state.kind === 'loading' ? lastData : null;
+  const isRefreshing = state.kind === 'loading' && lastData !== null;
+  const viewKind: RequestViewKind = displayData ? pageState(displayData) : state.kind;
+  const totalPages = displayData ? Math.max(1, Math.ceil(displayData.total / displayData.page_size)) : 1;
 
   return (
     <section className="space-y-6">
@@ -343,7 +344,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </div>
       )}
 
-      {/* 시안 C: 중앙 압도적 AI 커맨드 허브 (질의 시 즉시 인라인 AI 응답 카드 펼침) */}
+      {/* 시안 C: 중앙 압도적 AI 커맨드 허브 */}
       {theme === 'c' && (
         <div
           className="fs-card space-y-4 border-indigo-200 p-6"
@@ -515,14 +516,14 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
             errorMessage={state.kind === 'error' ? state.message : undefined}
             emptyMessage="조건에 해당하는 기업이 없습니다. 필터를 완화하거나 초기화해 보세요."
             outOfRangeMessage={
-              state.kind === 'success'
-                ? `전체 ${state.data.total}건 중 요청한 ${state.data.page}페이지가 범위를 벗어났습니다.`
+              displayData
+                ? `전체 ${displayData.total}건 중 요청한 ${displayData.page}페이지가 범위를 벗어났습니다.`
                 : undefined
             }
             onRetry={() => runSearch(lastRequest)}
             onResetPage={() => handlePageChange(1)}
           >
-            {state.kind === 'success' && (
+            {displayData && (
               <div className="space-y-4">
                 {theme === 'd' ? (
                   <div className="space-y-3">
@@ -532,13 +533,13 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                         style={{ background: 'linear-gradient(135deg, #4f46e5 0%, #2563eb 100%)' }}
                       >
                         <p className="text-xs font-medium text-indigo-100">검색 결과</p>
-                        <p className="fs-num mt-2 font-mono text-3xl font-extrabold">{state.data.total}건</p>
+                        <p className="fs-num mt-2 font-mono text-3xl font-extrabold">{displayData.total}건</p>
                         <p className="mt-2 text-[11px] text-indigo-100/90">
-                          원천 {state.data.universe_count}개 · 결측 제외 {state.data.excluded_missing}건
+                          원천 {displayData.universe_count}개 · 결측 제외 {displayData.excluded_missing}건
                         </p>
                       </div>
 
-                      {state.data.averages.slice(0, 3).map((avg, idx) => (
+                      {displayData.averages.slice(0, 3).map((avg, idx) => (
                         <div key={avg.key} className="fs-card p-5">
                           <div className="flex items-center justify-between">
                             <p className="fs-muted text-xs font-medium">{METRIC_LABELS[avg.key]} 평균</p>
@@ -557,7 +558,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      {state.data.averages.slice(3).map((avg) => (
+                      {displayData.averages.slice(3).map((avg) => (
                         <div key={avg.key} className="fs-card flex items-center justify-between px-4 py-3">
                           <div>
                             <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
@@ -574,15 +575,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   <>
                     <div className="fs-card flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
                       <span className="font-semibold">
-                        검색 결과 {state.data.total}건 (원천 {state.data.universe_count}개 · 결측 제외 {state.data.excluded_missing}건)
+                        검색 결과 {displayData.total}건 (원천 {displayData.universe_count}개 · 결측 제외 {displayData.excluded_missing}건)
                       </span>
                       <span className="fs-muted text-xs">
-                        적용: {state.data.applied.currency} · {state.data.applied.fs_div ?? '전체 FS'} · {state.data.applied.period}
+                        적용: {displayData.applied.currency} · {displayData.applied.fs_div ?? '전체 FS'} · {displayData.applied.period}
                       </span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-                      {state.data.averages.map((avg) => (
+                      {displayData.averages.map((avg) => (
                         <div key={avg.key} className="fs-card p-3.5">
                           <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
                           <p className="fs-num mt-1 font-mono text-base font-bold">
@@ -600,43 +601,53 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                     <div>
                       <p className="text-[10px] font-semibold tracking-widest text-slate-400">LIBRARY</p>
                       <p className="text-sm font-bold">
-                        전체 기업 목록 <span className="fs-muted font-normal">({state.data.total})</span>
+                        전체 기업 목록 <span className="fs-muted font-normal">({displayData.total})</span>
                       </p>
                     </div>
                     <span className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
                       <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      LIVE DATASET
+                      {isRefreshing ? '업데이트 중...' : 'LIVE DATASET'}
                     </span>
                   </div>
                 )}
 
-                <FinanceTable
-                  rows={state.data.rows}
-                  period={state.data.applied.period}
-                  selectedCodes={selectedCodes}
-                  sort={state.data.applied.sort}
-                  onToggleSelect={onToggleSelect}
-                  onSortChange={handleSortChange}
-                  onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                />
+                {/* 재조회 중에는 기존 표를 유지한 채 투명도만 살짝 낮춰 깜빡임 제거 */}
+                <div className={`relative transition-opacity ${isRefreshing ? 'opacity-60' : 'opacity-100'}`}>
+                  {isRefreshing && theme !== 'd' && (
+                    <div className="mb-2 flex justify-end">
+                      <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-medium text-indigo-700">
+                        목록 업데이트 중...
+                      </span>
+                    </div>
+                  )}
+                  <FinanceTable
+                    rows={displayData.rows}
+                    period={displayData.applied.period}
+                    selectedCodes={selectedCodes}
+                    sort={displayData.applied.sort}
+                    onToggleSelect={onToggleSelect}
+                    onSortChange={handleSortChange}
+                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                  />
+                </div>
 
                 <div className="fs-card flex items-center justify-between px-4 py-2.5 text-sm">
                   <span className="fs-muted">
-                    페이지 {state.data.page} / {totalPages}
+                    페이지 {displayData.page} / {totalPages}
                   </span>
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={state.data.page <= 1}
-                      onClick={() => handlePageChange(state.data.page - 1)}
+                      disabled={displayData.page <= 1 || isRefreshing}
+                      onClick={() => handlePageChange(displayData.page - 1)}
                       className="fs-input rounded-md px-3 py-1 text-xs font-medium hover:opacity-80 disabled:opacity-40"
                     >
                       이전
                     </button>
                     <button
                       type="button"
-                      disabled={state.data.page >= totalPages}
-                      onClick={() => handlePageChange(state.data.page + 1)}
+                      disabled={displayData.page >= totalPages || isRefreshing}
+                      onClick={() => handlePageChange(displayData.page + 1)}
                       className="fs-input rounded-md px-3 py-1 text-xs font-medium hover:opacity-80 disabled:opacity-40"
                     >
                       다음
@@ -674,5 +685,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 시안 A는 고정하고 시안 B(우측 코파일럿)·C(커맨드 허브)·D(스튜디오 AI)에서 AI Agent를 즉시 실행할 수 있는 탐색 페이지
+ * 재조회 중 직전 데이터를 유지(lastData)해 정렬·페이지 이동 시 깜빡임을 없애고 4종 시안을 비교 지원하는 탐색 페이지
  */
