@@ -1,10 +1,13 @@
-// 필터 입력 폼 로컬 상태 관리 목적
+// 필터 입력 폼 로컬 상태 및 금액 단위 검증 상태 관리 목적
 import { useState } from 'react';
+// 금액 필터 입력을 기본 통화 단위 문자열로 정확 변환 목적
+// - DisplayScale, toBaseAmount : 원문/만/억/조 입력을 128자 이내 DecimalString으로 변환
+import { type DisplayScale, toBaseAmount } from '../utils/formatters';
 // 검색 요청 스키마 타입 참조 목적
 import type { Currency, FsDiv, Period, SearchRequest, Sort } from '../api/types';
 
 /**
- * 상단 바(가로형)와 좌측 사이드바(세로형) 레이아웃을 모두 지원하는 반응형 재무 조건 필터 패널
+ * 기업명/코드, 통화·금액 단위(원문/만/억/조), FS, 기간, 비율 및 추세 조건을 조합해 SearchRequest를 생성하는 필터 패널
  */
 
 type FilterPanelProps = {
@@ -15,13 +18,16 @@ type FilterPanelProps = {
 };
 
 /**
- * 레이아웃 모드(sidebar/horizontal)에 맞춰 필터 입력 폼 렌더링
+ * 레이아웃 모드(sidebar/horizontal)에 맞춰 통화별 금액·비율 필터 입력 폼 렌더링
  */
 export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch, onReset }: FilterPanelProps) {
   const [query, setQuery] = useState('');
   const [currency, setCurrency] = useState<Currency>('KRW');
   const [fsDiv, setFsDiv] = useState<'ALL' | FsDiv>('ALL');
   const [period, setPeriod] = useState<Period>('current');
+  const [minRevenue, setMinRevenue] = useState('');
+  const [revenueScale, setRevenueScale] = useState<DisplayScale>('eok');
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [minOpMargin, setMinOpMargin] = useState('');
   const [maxDebtRatio, setMaxDebtRatio] = useState('');
   const [minRoe, setMinRoe] = useState('');
@@ -32,12 +38,34 @@ export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch
   const isSidebar = variant === 'sidebar';
 
   /**
-   * 폼 제출 시 유효한 숫자 필터와 추세 조건만 추려 SearchRequest 조립
+   * 통화 변경 시 환율 혼선 방지를 위해 기존 금액 필터 입력값을 초기화(비율 필터는 유지)
+   */
+  const handleCurrencyChange = (nextCurrency: Currency) => {
+    setCurrency(nextCurrency);
+    setMinRevenue('');
+    setAmountError(null);
+  };
+
+  /**
+   * 폼 제출 시 금액 단위 변환 및 유효 숫자 필터를 검증해 SearchRequest 조립
    */
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setAmountError(null);
+
     const filters: NonNullable<SearchRequest['filters']> = [];
     const decimalPattern = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
+
+    // 금액 필터가 입력된 경우 선택한 단위(base/만/억/조)에 맞춰 기본 통화 문자열로 변환
+    if (minRevenue.trim()) {
+      try {
+        const baseRevenue = toBaseAmount(minRevenue.trim(), revenueScale);
+        filters.push({ key: 'revenue', op: 'gte', value: baseRevenue });
+      } catch (err) {
+        setAmountError(err instanceof Error ? err.message : '매출액 입력 형식을 확인해 주세요.');
+        return;
+      }
+    }
 
     if (minOpMargin.trim() && decimalPattern.test(minOpMargin.trim())) {
       filters.push({ key: 'operating_margin', op: 'gte', value: minOpMargin.trim() });
@@ -75,6 +103,9 @@ export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch
     setCurrency('KRW');
     setFsDiv('ALL');
     setPeriod('current');
+    setMinRevenue('');
+    setRevenueScale('eok');
+    setAmountError(null);
     setMinOpMargin('');
     setMaxDebtRatio('');
     setMinRoe('');
@@ -110,7 +141,7 @@ export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch
             <span className="fs-muted">통화</span>
             <select
               value={currency}
-              onChange={(e) => setCurrency(e.target.value as Currency)}
+              onChange={(e) => handleCurrencyChange(e.target.value as Currency)}
               className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
             >
               <option value="KRW">KRW</option>
@@ -146,6 +177,38 @@ export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch
             <option value="two_back">전전기</option>
           </select>
         </label>
+      </div>
+
+      {/* v7.3 통화별 매출액 하한 + 단위(원문/만/억/조) 입력 */}
+      <div className={isSidebar ? 'space-y-1.5' : 'grid grid-cols-1 gap-3 md:grid-cols-3'}>
+        <div className={isSidebar ? 'grid grid-cols-[1fr_92px] gap-2' : 'grid grid-cols-[1fr_92px] gap-2'}>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">매출액 이상 ({currency})</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={minRevenue}
+              onChange={(e) => setMinRevenue(e.target.value)}
+              placeholder="예: 100"
+              className="fs-input mt-1 w-full rounded-lg px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="block text-xs font-medium">
+            <span className="fs-muted">단위</span>
+            <select
+              aria-label="매출액 필터 단위"
+              value={revenueScale}
+              onChange={(e) => setRevenueScale(e.target.value as DisplayScale)}
+              className="fs-input mt-1 w-full rounded-lg px-2 py-2 text-sm"
+            >
+              <option value="base">원문</option>
+              <option value="man">만</option>
+              <option value="eok">억</option>
+              <option value="jo">조</option>
+            </select>
+          </label>
+        </div>
+        {amountError && <p className="text-xs text-red-600 md:col-span-2">{amountError}</p>}
       </div>
 
       <div className={isSidebar ? 'space-y-3 pt-1' : 'grid grid-cols-1 gap-3 md:grid-cols-5'}>
@@ -254,5 +317,5 @@ export function FilterPanel({ disabled = false, variant = 'horizontal', onSearch
 }
 
 /**
- * 시안에 따라 좌측 사이드바형과 상단 명령 바형을 prop 하나로 전환할 수 있도록 확장한 필터 패널
+ * 통화 전환 시 금액 필터를 초기화하고 만/억/조 입력을 반올림 없이 wire 문자열로 변환해 전송하는 필터 패널
  */
