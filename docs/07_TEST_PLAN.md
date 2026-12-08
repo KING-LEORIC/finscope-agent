@@ -1,6 +1,6 @@
 # TEST PLAN | 담당자별 파일 시험 순서
 
-v7.3 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
+v7.4 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
 
 각 담당 섹션을 위에서 아래로 실행한다. 시험은 구현과 동시에 작성하고 Day4~5 회귀한다. T01~T11은 기존 SRS 추적 ID 유지. 파일은 저장소 루트 기준이다. 내부 데이터 전달 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 기존 T01~T11 ID와 시험 파일은 유지한다.
 
@@ -24,13 +24,13 @@ v7.3 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 |---:|---|---|---|---|
 | 01 | 1 | `backend/tests/test_loader.py` | T01 | 21컬럼, 앞자리 0, 영문, 결측, 원본 해시·문자열, 4통화 허용, 잘못된 6개 통화 거부(19개 테스트) |
 | 02 | 2 | `backend/tests/test_etl.py` | T01 | SQLite raw TEXT 보존, 원자적 저장, 알려진 단위 불일치 ETL 실패, 품질 보고서(×1 정책·표본 범위·해시) |
-| 02a | 2 | `backend/tests/test_krx_loader.py` | T01 | seed/API 12필드, 정확 코드, 시장, 중복·빈/부분 응답 거부 |
-| 02b | 2 | `backend/tests/test_listing_sync.py` | T01 | 하루 1회 성공, 실패 후 재시도, 트랜잭션 rollback, 이전 정상 목록 유지 |
+| 02a | 2 | `backend/tests/test_krx_loader.py` | T01 | seed/API 12필드, 정확 코드, 시장, 중복·CSV 빈/부분 거부, API 양쪽 빈 응답 명시 구분 및 부분 거부 |
+| 02b | 2 | `backend/tests/test_listing_sync.py` | T01 | 하루 1회 성공, 날짜 탐색·시간 예산, 시장별 5% 경계, 트랜잭션 rollback, 이전 정상 목록 유지 |
 | 03 | 2 | `backend/tests/test_repository.py` | T01/T04 | 상장 매칭 조회 범위·기업 인덱스·AccountBundle 27슬롯·Decimal/None·통화 ×1·경고·근거 참조 및 ID 재현성, 중복·IS/CIS 라벨 충돌·기간명 공란·복수 실패 |
 | 04 | 3 | `backend/tests/test_real_data.py` | T04 | 실제 삼성전자 9계정·6지표·전전기 ROE N/A·원문 행; C 검토 |
 | 05 | 4~5 | `backend/tests/test_real_data.py` | T01/T04 | 원본 해시/단위 재현·데이터 예외 회귀 |
 
-**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q` (실데이터/LLM/성능은 아래 마커 사용).
+**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q --tb=short` (실데이터/LLM/성능은 아래 마커 사용).
 
 ## C · AI Engineer
 
@@ -45,7 +45,7 @@ v7.3 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 | 07 | 4 | `backend/tests/test_live_llm.py` | T06/T07 | 실제 질문 5건, SDS 21개 사례는 C/D 공동 단위 회귀, 키 없으면 SKIP |
 | 08 | 5 | `backend/tests/test_metrics.py` | T03/T04 | 전체 수식·실데이터 회귀, B와 확인 |
 
-**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q` (실데이터/LLM/성능은 아래 마커 사용).
+**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q --tb=short` (실데이터/LLM/성능은 아래 마커 사용).
 
 ## D · Agent Engineer / Backend
 
@@ -62,7 +62,7 @@ v7.3 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 | 08 | 4 | `backend/tests/test_performance.py` | T10 | 실데이터 warm 검색/상세 각 20회 p95, 환경 기록 |
 | 09 | 5 | `backend/tests/test_api.py` | T09 | 실제 API·장애 및 회귀 |
 
-**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q` (실데이터/LLM/성능은 아래 마커 사용).
+**실행:** backend에서 `python -m pytest tests/<해당 파일명>.py -q --tb=short` (실데이터/LLM/성능은 아래 마커 사용).
 
 ## 실행 명령 (개발 파일 구현 후)
 저장소 루트에서 최초 1회 CSV를 복사한다. 팀이 Python/Node 버전을 고정한 후 다음 명령을 README에 검증해 반영한다.
@@ -151,16 +151,32 @@ Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 
 실제 FastAPI/React/Ajv 및 C/D 구현 테스트는 별도로 수행한다. 참조 코드 통과를 실제 앱 완료로 기록하지 않는다.
 
 
-## v7.3 SQLite·KRX 필수 회귀 (기존 T01/T02/T04/T07/T09)
+## v7.4 SQLite·KRX 필수 회귀 (기존 T01/T02/T04/T07/T09)
 | 담당 | 시험 | 기대 결과 |
 |---|---|---|
 | B | 실제 CSV 초기 적재·재실행 | 502,819행/2,791기업 및 21 TEXT 원문·1기반 행 ID·원본 SHA 보존; 중복 적재 없음 |
 | B | KRX seed 매칭 | 2026-12-04 기준 2,772종목·2,602기업·472,900행; 미매칭 189기업/170종목 보존; 다른 기준일에는 관측값 기록 |
 | B | 매칭 정책 | 앞자리 0/영문, 복수 종목에도 기업 중복 없음, KONEX 제외, 미매칭을 상장폐지로 단정하지 않음 |
-| B | 갱신 | KST 날짜별 성공 1회; 실패 후 재기동 재시도; 양 시장 성공만 반영; 빈/잘못된/부분/이전 기준일 응답 rollback; 실패 로그와 이전 데이터 유지 |
+| B | 갱신 | KST 날짜별 성공 1회; 실패 후 재기동 재시도; 양 시장 성공만 반영; 양 시장 빈 응답만 이전 날짜 탐색, 잘못된/부분/이전 기준일 응답 실패; 실패 로그와 이전 데이터 유지 |
 | B | 조회 | 목록/resolve/get_company/get_accounts/get_evidence 모두 같은 상장 집합, 제외는 기존 오류, 동일 원문 Evidence ID 유지 |
 | D | lifespan | KRX_API_KEY 미설정·빈 문자열·공백이면 설정 오류로 기동 중단(당일 성공 이력이 있어도 동일); 설정된 키 전달 후 B 준비 및 C 인덱스 생성; API 실패 시 정상 seed/목록으로 기동; 무효 DB/스냅샷 503; 수동 갱신 후 재시작 반영; 7 API 동일 |
 | B/D | CLI 및 설정 | CSV 기반 init_db는 키 없이 가능; sync_krx --force는 키 필수(누락·공백 시 비정상 종료 및 DB 미변경); 인증/권한 오류 401/403은 API 실패 처리, 이전 정상 목록 유지; 키·인증 헤더 로그 금지 |
 | C/A | 회귀 | KRW 기본 목록/검색 집계·평균·비교·Agent는 상장 후보만; 합성 mock 수치/스키마 그대로 |
 
 참조 DDL/CSV 매칭 검증(실제 앱과 별도): `python docs/db/verify_db.py --dart data/raw/dart_financials_2025_all.csv --krx data/raw/krx_listings_20261204.csv` (저장소 루트). 실제 앱 구현·라이브 KRX 갱신·성능·E2E는 별도 시험이며 참조 통과로 완료 처리하지 않는다.
+
+### v7.4 세부 시험 (기존 T01/T04/T09에 포함)
+
+| 파일 | 필수 사례 | 기대 결과 |
+|---|---|---|
+| test_krx_loader.py | 양 시장 HTTP 200 빈 배열 / 한 시장 빈 배열 / 필드 누락 / 401·403 / timeout / JSON 오류 | 양쪽 빈 배열만 별도 미제공 신호; 나머지 실패, 키 노출 없음; 기존 CSV 빈 목록 거부 유지 |
+| test_listing_sync.py | 오늘 양쪽 빈 배열 → 전일 정상; 주말 정상; 14일 경계; monotonic 30초 예산; 요청 timeout≤10초 | 휴장일 달력 없음, 날짜 감소는 미제공만, 새 요청 및 반영 예산 제한; 모의 시간으로 검증 |
+| test_listing_sync.py | CSV 이력만 있음, KST 오늘 API 성공, 실패 후 재기동, 같은/과거 기준일 | 최초 API 시도, 당일 성공만 생략, 실패 재시도, 동일 기준일 성공, 과거 거부 |
+| test_listing_sync.py | 시장별 기존 100개에서 추가·삭제 합계 4/5/6개, 총 수 동일 교체, 시장 이동 | 4% 허용, 5/6% 차단, 코드 교체 감지, 이동은 양 시장별 집계; 정보 변경만으로 차단하지 않음 |
+| test_listing_sync.py | 급변, 일부 시장, 적재 중 예외, FK 오류 | 기존 목록/원본 유지, 실패 기록; SUCCESS/교체 동일 트랜잭션; 실패 이력 별도 |
+| sync_krx.py | 일반/force/force+allow-large-change/allow-large-change 단독 | 하루 제한만 또는 급변 제한까지 우회; 단독 거부; 나머지 검증 유지, 실패 비정상 종료 |
+| test_repository.py | 27 슬롯, 정확한 계정·기간 순서, Decimal 표현 차이, IS/CIS 근거 분리, 결측·충돌·복수 실패 | DATA SPEC 7·11절 판정 및 warnings, 원문 보존, 동일 ID 재현 |
+| test_repository.py | get_accounts 호출 전 get_evidence, 제외 기업/근거, 정렬/검색, 준비 실패/갱신 실패 | 선호출 없이 근거 조회; 기존 도메인 오류; 정상 스냅샷으로 fallback, 무효 DB는 DATA_NOT_READY |
+| test_real_data.py | 원본 502,819행/2,791기업, 5개 단위 표본, 초기 2,602기업/472,900행 및 C 계산 | 원본 고정값 유지, 초기 목록 기준 수치만 고정; 갱신 이후는 현재 View에서 계산 |
+
+2026-12-08 로컬 사용자 보고: Loader 19 + KRX Loader 22 + ETL 10 = 51 passed(외부 telemetry DeprecationWarning 1건); DB 생성/재실행 PASS. 위 신규 갱신/Repository 시험은 미실행이며 기존 51개에 포함되지 않는다. 전체 실제 앱 회귀는 별도 수행한다.

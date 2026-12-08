@@ -1,6 +1,6 @@
 # FinSight AI | 프로젝트 디렉토리 구조 및 파일별 담당표
 
-v7.3 · React + FastAPI · 4인 / 5일
+v7.4 · React + FastAPI · 4인 / 5일
 
 첨부 예시의 형식(트리 + 파일별 담당 및 설명)을 적용했다. 예시의 PostgreSQL/RAG/정적 UI 구조를 가져오지 않고 기존 React + FastAPI 설계를 유지하고 SQLite 및 상장 필터를 추가한다. **제공**은 설계 ZIP에 실제 포함된 파일, **구현**은 개발자가 작성할 예정 파일, **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. `*`는 동일 담당의 파일 묶음이다.
 
@@ -42,7 +42,7 @@ finsight/
 │   │   │   ├── schema.sql  # [B · 구현] DB DDL (docs/db/schema.sql 참조)
 │   │   │   ├── etl.py  # [B · 구현] SQLite 초기 적재·품질 보고서
 │   │   │   ├── krx_loader.py  # [B · 구현] CSV/API 정규화·검증
-│   │   │   ├── listing_sync.py  # [B · 구현] 상장 목록 원자적 갱신
+│   │   │   ├── listing_sync.py  # [B · 구현] 상장 목록 비교·급변 방지·원자적 갱신
 │   │   │   ├── loader.py  # [B · 구현] CSV 문자열 읽기·검증
 │   │   │   └── repository.py  # [B · 구현] 기업 조회·근거·중복 처리
 │   │   ├── finance/
@@ -81,7 +81,7 @@ finsight/
 │       ├── test_service.py  # [C · 구현] 45개 값·15개 시리즈·근거·누락 상태
 │       ├── test_trends.py  # [C · 구현] 동일값/결측/부호/기간
 │       └── fixtures/
-│           ├── krx_mini.csv  # [B · 구현] 상장/미매칭/코넥스 합성 fixture
+│           ├── krx_mini.csv  # [B · 구현] 상장/미매칭/영문코드/GLOBAL 합성 fixture; KONEX는 테스트 변형
 │           └── mini.csv  # [B · 구현] 합성 원본 21컬럼 및 예외
 ├── data/
 │   ├── processed/
@@ -191,4 +191,4 @@ finsight/
 ## 3. Git 충돌 방지
 각 파일의 단일 소유자가 변경한다. 다른 담당의 파일은 직접 수정하지 말고 소유자에게 요청한다. Day1 공통 계약 먼저 병합, 변경 시 D가 계약·타입·fixture를 같은 PR에서 갱신하고 A/B/C 확인. CSV·SQLite(.db/-wal/-shm)·키는 커밋하지 않는다.
 
-v7.3 ZIP은 설계·계약·참조 DDL/검증 스크립트만 포함한다. 기존 v7.2 ZIP에 실제 앱 파일이 없었던 것과 동일하게 팀 저장소 코드를 포함하거나 덮어쓰지 않는다. 현재 저장소에서 변경본만 선별 반영한다.
+v7.4 ZIP은 설계·계약·참조 DDL/검증 스크립트만 포함한다. 기존 v7.2 ZIP에 실제 앱 파일이 없었던 것과 동일하게 팀 저장소 코드를 포함하거나 덮어쓰지 않는다. 현재 저장소에서 변경본만 선별 반영한다.

@@ -1,6 +1,6 @@
 # DATA SPEC | 데이터·재무 계산 명세
 
-v7.3 · 2026-12-07 · B 데이터 / C 계산
+v7.4 · 2026-12-08 · B 데이터 / C 계산
 
 **검증 완료 (2026-12-07):** 원본 CSV 배치, SHA-256,
 기본 데이터 관측값 및 Git 제외 설정을 확인하였다.
@@ -161,7 +161,7 @@ IS와 CIS를 함께 고려해야 하며, SCE는 전체 원본의 약 36%이지�
 - 미검증: DART 공시 원문 대조, 전 계정 의미 검증, 최종 커버리지, 실행 속도 및 LLM 품질. 프로젝트 Day 1~5의 시험 범위에서 필요한 항목을 검증한다.
 
 ## 7. ETL·계정 매핑·근거 생성 (B)
-원본은 저장소 루트 `data/raw/dart_financials_2025_all.csv`이며 읽기 전용이다. 경로는 `config.py`의 저장소 루트 기준으로 해석한다. UTF-8-sig, `dtype=str, keep_default_na=False`로 로드하고 2절의 21개 컬럼, 2025/11011, 기업당 단일 공시·FS·통화 및 정확한 통화 코드 KRW/USD/CNY/JPY를 검증한다. 누락·공백·소문자·지원 외 코드 및 공백을 붙인 코드는 보정하지 않고 거부한다. 불일치 시 ETL을 실패 처리한다. 1부터 시작하는 CSV 데이터 레코드 순번(헤더 제외)을 `source_row_id`로 부여한다. 원본 문자열을 보존하고 금액은 정규화 시 Decimal로 파싱한다. 빈값과 잘못된 숫자를 구분하며 float 변환을 금지한다. `etl.py`는 SQLite 초기 구축 및 `quality_report.json` 생성을 담당한다. 원본 21개 TEXT 컬럼 + dataset_id/source_row_id를 보존한다. 임시 DB를 검증 후 교체하고 보고서 불일치 시 준비 실패 처리한다. 품질 보고서에는 원본 SHA-256, 행/기업 수, 컬럼 목록, 통화/FS 분포, 누락·비정상 금액 수, 중복/충돌 및 계정 커버리지를 기록한다. DB datasets 메타데이터/실제 행 수와 품질 보고서 해시·행 수가 일치해야 준비 완료로 처리한다. 재무 데이터 갱신·다년도 분석은 이번 범위 밖이다. KRX 상장 목록만 독립 갱신한다. 상세는 [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
+원본은 저장소 루트 `data/raw/dart_financials_2025_all.csv`이며 읽기 전용이다. 경로는 `config.py`의 `resolved_data_root` 기준으로 해석한다(기본 저장소 루트 data). ETL은 기존 `ACCOUNT_MAP`의 `(statements, account_id)` 순서 및 exact 매핑을 재사용한다. UTF-8-sig, `dtype=str, keep_default_na=False`로 로드하고 2절의 21개 컬럼, 2025/11011, 기업당 단일 공시·FS·통화 및 정확한 통화 코드 KRW/USD/CNY/JPY를 검증한다. 누락·공백·소문자·지원 외 코드 및 공백을 붙인 코드는 보정하지 않고 거부한다. 불일치 시 ETL을 실패 처리한다. 1부터 시작하는 CSV 데이터 레코드 순번(헤더 제외)을 `source_row_id`로 부여한다. 원본 문자열을 보존하고 금액은 정규화 시 Decimal로 파싱한다. 빈값과 잘못된 숫자를 구분하며 float 변환을 금지한다. `etl.py`는 SQLite 초기 구축 및 `quality_report.json` 생성을 담당한다. 원본 21개 TEXT 컬럼 + dataset_id/source_row_id를 보존한다. 임시 DB를 검증 후 교체하고 보고서 불일치 시 준비 실패 처리한다. 품질 보고서에는 원본 SHA-256, 행/기업 수, 컬럼 목록, 통화/FS 분포, 누락·비정상 금액 수, 중복/충돌 및 계정 커버리지를 기록한다. DB datasets 메타데이터/실제 행 수와 품질 보고서 해시·행 수가 일치해야 준비 완료로 처리한다. 재무 데이터 갱신·다년도 분석은 이번 범위 밖이다. KRX 상장 목록만 독립 갱신한다. 상세는 [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
 
 | 내부 키 | 재무제표 | 정확한 account_id |
 |---|---|---|
@@ -243,5 +243,34 @@ Evidence 생성 및 SQLite 저장 정책은 구현 후 테스트한다.
 ### 초기 목록 (v7)
 검색 요청 `{}`의 정규 조건은 기본 KRW, fs_div=null, 당기, filters/trends=[], 매출 내림차순, page=1, page_size=20이다. 기본 통화 범위 내에서 재무값 결측만으로 기업을 누락하지 않으며 null 정렬은 마지막, 동률은 corp_code 오름차순이다. 평균은 전체 통과 집합의 유효 지표 기준이다.
 
-## 12. v7.3 SQLite 및 KRX 상장 대상
+## 12. v7.4 SQLite 및 KRX 상장 대상
 원천 통계(2,791기업/502,819행)는 필터 전 수치로 유지한다. KRX API 2026-12-04와 홈페이지 2026-12-07의 코스피·코스닥 종목코드는 동일하며, 원천과 exact code 매칭 시 2,602기업/472,900행이 조회 후보이다. 189기업은 제외(코넥스 13, 전체 KRX 목록 미존재 176); 원본은 삭제하지 않는다. KRX에만 있는 170종목은 재무 기업을 임의 생성하지 않는다. 숫자와 대문자 6자리 코드로 비교하며 이름 유사도 조인은 금지한다. 수치는 스냅샷 관측값이며 하드코딩하지 않는다. ERD·12개 KRX 필드·갱신·스키마 및 구현 명령은 [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md)를 따른다.
+
+## 13. 구현 확인 및 품질 보고서 구조 (v7.4)
+
+2026-12-08 사용자 로컬 DB(초기 seed 2026-12-04, 상장 매칭 집합)의 표준 계정 후보 23,296행 조사 결과:
+
+| 항목 | 당기 | 전기 | 전전기 |
+|---|---:|---:|---:|
+| 기수명 공란 | 0 | 199 | 453 |
+| 공란 외 비표준 기수 형식 | 0 | 0 | 0 |
+| 기업 내 기수명 충돌 | 0 | 0 | 0 |
+| 기수명 공란 + 금액 존재 | 0 | 0 | 0 |
+| 중복 그룹 내 비공란 원문 금액 충돌 | 0 | 0 | 0 |
+
+중복 계정 그룹 182개, 당기-전기 및 전기-전전기 기수 불연속 0건. 관측 결과는 위 후보 범위에 한정한다. 7·11절의 방어적 상태 판정, Decimal 비교 및 Evidence 그룹 규칙은 유지한다. 추가 기수명 추정/복잡한 우선순위는 도입하지 않는다. B는 계정 자체 충돌을 검사하고 C의 `metrics.py`(기간 라벨 정규화 및 지표 계산), `trends.py`는 파생 계산의 기간 정합성을 담당한다. Evidence ID 공식은 11절 그대로 사용한다. 동일 값의 표현 차이(100/100.0)는 Decimal 기준으로 비교하되 원문이 다른 Evidence는 분리한다.
+
+현재 `etl.py` 구현의 품질 보고서 키(내부 생성물, HTTP 계약 아님):
+
+| 키 | 의미 |
+|---|---|
+| filename, sha256, row_count, company_count, columns | DART 원본 및 행/기업 수, 21개 원본 컬럼 |
+| storage | sqlite_text |
+| currency_distribution, currency_company_distribution, fs_distribution | 통화별 행/기업, FS별 행 |
+| amount_statistics | 금액 4개 컬럼별 missing/invalid |
+| account_coverage | 9개 계정별 covered_companies/missing_companies, duplicate_candidate_groups, conflicting_amount_groups(3기간) |
+| unit_policy | policy=base_currency_assumed, multiplier=1, all_accounts_verified=false, verified_samples(5개 공시 표본), warning=UNIT_SCALE_UNVERIFIED |
+| krx_seed | as_of_date, record_count, matched_companies, matched_rows, unmatched_companies, unmatched_listings, market_distribution |
+| created_at | KST ISO8601 |
+
+커버리지는 원본 전체 기업에 대한 후보 존재 기준으로 유효값/지표 산출률이 아니다. 초기 krx_seed는 초기 적재 기록이며 최신 갱신으로 보고서를 수정하지 않는다. 최신 목록 통계와 이력은 DB에서 확인한다. 팀 로컬에서 151MB DB/5.5KB 보고서 생성 및 재실행 검증을 확인했으며, 파일 크기는 고정 수용 기준이 아니다.

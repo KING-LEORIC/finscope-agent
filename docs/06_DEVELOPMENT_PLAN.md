@@ -1,6 +1,6 @@
 # DEVELOPMENT PLAN | 담당자별 파일 구현 순서
 
-v7.3 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 문서·계약·DB 참조 DDL/검증만 포함
+v7.4 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 문서·계약·DB 참조 DDL/검증만 포함
 
 전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다. 내부 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)와 참조 코드에 따른다. 기존 순번과 담당은 유지한다. v7.1 추가 문서/예제는 D Day1 보완 작업이며 B/C 검토, A 승인 대상이다. v7.2 통화 보완은 기존 파일 순서·담당을 유지한다.
 
@@ -125,9 +125,9 @@ Reviewer: C (계정·수식)
 | 09a | `backend/scripts/init_db.py` | 최초 DB 구축 CLI | etl, krx_loader |
 | 10 | `data/processed/finsight.db` | 정제 산출물 (자동 생성) | ETL |
 | 11 | `data/processed/quality_report.json` | 품질 보고서 (자동 생성) | ETL |
-| 11a | `backend/tests/test_listing_sync.py`, `backend/app/data/listing_sync.py` | 원자적 교체/실패 유지/하루 1회 | database, krx_loader |
-| 11b | `backend/scripts/sync_krx.py` | 서버 중지 후 수동 갱신 | listing_sync |
-| 12 | `backend/tests/test_repository.py` | 충돌/IS-CIS/근거/기간 | repository |
+| 11a | `backend/tests/test_listing_sync.py`, `backend/app/data/listing_sync.py` | 양 시장 빈 응답 구분·날짜/시간 예산·시장별 5%·원자적 교체/하루 1회 | database, krx_loader |
+| 11b | `backend/scripts/sync_krx.py` | 서버 중지 후 수동 갱신/force/allow-large-change | listing_sync |
+| 12 | `backend/tests/test_repository.py` | 충돌/IS-CIS/근거/기간·선호출 없는 근거 조회 | repository |
 | 13 | `backend/app/data/repository.py` | 상장 필터, 기업 조회·근거·중복 처리, prepare_repository | account_map, etl, listing_sync, schemas |
 
 ### Day 3
@@ -271,5 +271,17 @@ Reviewer: A (HTTP) / C (Agent)
 기존 소스 전체 덮어쓰기 금지. `currency_examples.json`과 `validate_currency.py`는 독립 계약 시험이며 실제 API나 기본 Mock 경로의 외화 검색을 구현한 것은 아니다. A/D는 기존 앱에 해당 검증 및 외화 테스트를 이관한다.
 
 
-## v7.3 이관 범위
+## v7.4 이관 범위
 B가 SQLite 및 KRX를 구현한다. D는 필수 KRX_API_KEY 설정 검증/의존성/기동 함수 호출만 연결(기존 공통 모델·HTTP 변경 없음). A는 Git 제외 및 문서 확인, C는 기존 계산·검색 코드 유지 및 전체 후보 수 회귀 확인. 수동 갱신은 서버 중지 후 재시작으로 인덱스 일관성 확보. 기존 순서에 B의 07a~07d/09a/11a~11b를 추가하며 Day2 B→C/D 게이트에 상장 필터·갱신 실패 시험을 포함한다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
+
+### B 진행 기록 및 잔여 순서 (2026-12-08)
+
+| 범위 | 상태 |
+|---|---|
+| Day1 / 07a~07d / 08~11 | 사용자 로컬 Loader 19 + KRX Loader 22 + ETL 10 통과, 실데이터 DB/보고서 구축 및 재실행 PASS; ACCOUNT_MAP 및 DATA_ROOT 통합 후 51 PASS |
+| 11a 선행 | 기존 krx_loader.py 및 test_krx_loader.py에 양 시장 빈 응답 구분/시간 예산 전달 반영(기존 CSV 검증 유지) |
+| 11a~11b | 갱신 테스트 및 구현, CLI, 실 API 갱신/실패 보존 검증 |
+| 12~13 | Repository 테스트 및 구현, prepare_repository, C/D 인수인계 |
+| Day3 | test_real_data.py 및 통합 회귀, 성능 확인 |
+
+D는 기존 5개 Protocol·공통 모델·예외 유지, config의 parquet_path 미사용 여부 전체 확인 후 제거, 기존 lifespan 연결 및 ReadyState 검증. C는 기존 기간 검증/ScreenIndex 재사용. 타 담당 파일은 소유자와 조율한다.

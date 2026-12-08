@@ -1,6 +1,6 @@
 # SDS | 시스템·구현 설계
 
-v7.3 · 2026-12-07 · D 작성 / B·C 검토 / A 승인
+v7.4 · 2026-12-08 · D 작성 / B·C 검토 / A 승인
 
 ## 1. 시스템 아키텍처
 ```text
@@ -225,5 +225,7 @@ const client = createClient(validate, '', fetcher);
 
 A는 최초 진입과 초기화에 `client.search({})`를 사용한다. Mock은 기본 조건을 인식해 `search_initial_response`를 반환한다. 기존 필터 검색 fixture와 별개이며 Mock은 실제 계산 엔진이 아니다. 실제 요청 취소 및 상태 연결은 useApi/ExplorePage에서 구현한다.
 
-## v7.3 데이터 초기화 및 갱신 연결
+## v7.4 데이터 초기화 및 갱신 연결
 B의 `backend/app/data/repository.py`에서 `prepare_repository(data_root: str | Path, krx_api_key: str) -> SQLiteRepository`를 제공한다(구체 구현 생성 함수이며 공통 Protocol 변경 아님). DB는 별도 초기화 명령으로 미리 생성한다. 함수가 DB 및 스냅샷을 검증하고 오늘 성공 이력이 없으면 갱신을 시도한 후 일관된 Repository를 반환한다. D는 이 함수만 호출하고 기존 인덱스/서비스 조립 유지. 미설정·공백 키는 설정 오류로 기동을 중단한다. 키가 설정된 상태에서 외부 API/갱신 실패가 발생하면 유효한 seed 또는 마지막 정상 목록으로 준비 가능. 기존 정상 스냅샷이 없거나 DB 검증 실패 시 DATA_NOT_READY. 운영 중 갱신 금지: 수동 갱신 전 서버 중지, 완료 후 재시작(별도 인덱스 무효화 불필요). `dataset_hash`는 기존 DART 원본 해시, `company_count`와 `universe_count`는 상장 매칭 기업 수(통화 필터 전). API/Agent/화면 스키마 변경 없음. KRX 기준일·갱신 오류는 관리 로그/DB에 기록하며 신규 HTTP 필드 없음. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
+
+KRX 요청 수집 시간 예산 및 급변 정책은 DB SPEC 6.2절을 따른다(Agent의 45초 deadline과 별개). 갱신 실패가 있어도 정상 스냅샷이면 startup_error를 설정하지 않는다. `ReadyState`는 최종 Repository의 DART hash와 상장 매칭 기업 수를 사용한다. 설정 오류는 기존 `ConfigurationError`, 무효 DB/스냅샷은 `DataNotReadyError`로 구분한다. D는 `config.py`의 미사용 parquet_path 참조를 저장소 전체에서 확인 후 제거한다.
