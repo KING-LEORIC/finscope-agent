@@ -302,7 +302,7 @@ class SQLiteRepository:
                 rows = conn.execute(
                     """
                     SELECT *
-                    FROM raw_financials
+                    FROM raw_financials INDEXED BY idx_raw_corp
                     WHERE dataset_id = ?
                       AND corp_code = ?
                     ORDER BY source_row_id
