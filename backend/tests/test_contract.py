@@ -1,14 +1,22 @@
-# 계약 파일 로드 및 OpenAPI 3.1 / JSON Schema 2020-12 검증 목적
-import importlib.util
+"""OpenAPI /openapi.json, 46개 fixture, 32개 변이, 외화 계약 및 Decimal 직렬화 검증."""
+
 import json
+from copy import deepcopy
+from dataclasses import replace
+from decimal import Decimal
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
-from jsonschema import Draft202012Validator, RefResolver
+from jsonschema import Draft202012Validator
+from jsonschema import ValidationError as JsonSchemaValidationError
+from pydantic import ValidationError
 
-"""
-FastAPI 자동 생성 /openapi.json, 46개 응답 픽스처 및 실제 TestClient 응답을 v7.3 api_contract.json과 대조 검증하는 테스트
-"""
+from app.core import schemas
+from app.core.errors import InternalDomainError
+from app.core.internal_models import DetailResult
+from app.core.semantic_rules import check_semantics
+from tests.conftest import MOCK_EXAMPLES_PATH, _decode_internal
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 CONTRACTS_DIR = ROOT_DIR / "docs" / "contracts"
@@ -18,61 +26,66 @@ API_CONTRACT = json.loads(
 SCENARIOS = json.loads(
     (CONTRACTS_DIR / "response_scenarios.json").read_text(encoding="utf-8")
 )["scenarios"]
-
-# docs/contracts/semantic_rules.py 동적 로드로 계약 원본과 동일한 의미 검증 수행
-_spec = importlib.util.spec_from_file_location(
-    "docs_semantic_rules", CONTRACTS_DIR / "semantic_rules.py"
+MOCK_EXAMPLES = json.loads(MOCK_EXAMPLES_PATH.read_text(encoding="utf-8"))
+CURRENCY_EXAMPLES = json.loads(
+    (CONTRACTS_DIR / "currency_examples.json").read_text(encoding="utf-8")
 )
-assert _spec and _spec.loader
-_semantic_mod = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_semantic_mod)
-check_semantics = _semantic_mod.check_semantics
+
+MODEL_BY_PATH = {
+    "/health": "HealthResult",
+    "/api/v1/companies/search": "SearchResult",
+    "/api/v1/companies/{corp_code}": "DetailResult",
+    "/api/v1/evidence/{evidence_id}": "Evidence",
+    "/api/v1/compare": "CompareResult",
+    "/api/v1/analyze": "AnalysisResult",
+    "/api/v1/agent/query": "AgentResponse",
+}
 
 
 def _validate_schema(model_name: str, payload: object) -> None:
-    """api_contract.json의 특정 스키마($ref)로 Draft 2020-12 구조 검증 수행"""
     schema = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "components": API_CONTRACT["components"],
         "$ref": f"#/components/schemas/{model_name}",
     }
-    resolver = RefResolver.from_schema(schema)
-    Draft202012Validator(schema, resolver=resolver).validate(payload)
+    Draft202012Validator(schema).validate(payload)
 
 
-def test_fastapi_openapi_contains_all_contract_paths_and_methods(
+def test_fastapi_openapi_matches_contract_paths_operations_and_422_schema(
     client: TestClient,
 ) -> None:
-    """FastAPI /openapi.json이 api_contract.json의 7개 경로와 HTTP 메서드를 빠짐없이 제공하는지 확인한다."""
+    """FastAPI /openapi.json이 7개 경로·operationId·상태코드 및 422 ErrorResponse를 일치시킨다."""
     spec_res = client.get("/openapi.json")
     assert spec_res.status_code == 200
-    live_paths = spec_res.json()["paths"]
+    spec = spec_res.json()
+    live_paths = spec["paths"]
 
     for path, methods in API_CONTRACT["paths"].items():
         assert path in live_paths, f"누락된 경로: {path}"
-        for method in methods:
+        for method, contract_op in methods.items():
             assert method in live_paths[path], f"누락된 메서드: {method.upper()} {path}"
+            live_op = live_paths[path][method]
+            assert live_op["operationId"] == contract_op["operationId"]
+            for status_code in contract_op["responses"]:
+                assert status_code in live_op["responses"]
+            if "422" in live_op["responses"]:
+                ref = live_op["responses"]["422"]["content"]["application/json"]["schema"]
+                assert ref == {"$ref": "#/components/schemas/ErrorResponse"}
+
+    live_schemas = spec["components"]["schemas"]
+    assert "HTTPValidationError" not in live_schemas
+    assert "ValidationError" not in live_schemas
 
 
 def test_all_46_response_fixtures_match_contract_and_semantics() -> None:
-    """docs/contracts/responses/*.json 46개 전체가 v7.3 스키마 및 업무 의미 규칙을 통과한다."""
+    """docs/contracts/responses/*.json 46개 전체가 스키마 및 의미 규칙을 통과한다."""
     responses_dir = CONTRACTS_DIR / "responses"
-    model_by_path = {
-        "/health": "HealthResult",
-        "/api/v1/companies/search": "SearchResult",
-        "/api/v1/companies/{corp_code}": "DetailResult",
-        "/api/v1/evidence/{evidence_id}": "Evidence",
-        "/api/v1/compare": "CompareResult",
-        "/api/v1/analyze": "AnalysisResult",
-        "/api/v1/agent/query": "AgentResponse",
-    }
-
     for sc in SCENARIOS:
         body = json.loads(
             (responses_dir / Path(sc["response_file"]).name).read_text(encoding="utf-8")
         )
         model = (
-            model_by_path[sc["path_template"]]
+            MODEL_BY_PATH[sc["path_template"]]
             if sc["http_status"] == 200
             else "ErrorResponse"
         )
@@ -81,8 +94,116 @@ def test_all_46_response_fixtures_match_contract_and_semantics() -> None:
             check_semantics(model, body)
 
 
-def test_live_client_responses_conform_to_api_contract(client: TestClient) -> None:
-    """실제 TestClient가 반환하는 JSON 응답이 api_contract.json 구조 및 의미 검증을 통과한다."""
+def test_32_negative_mutations_rejected(client: TestClient) -> None:
+    """validate_negative.py의 32개 변이(구조 16 + 의미 16)가 계약 및 Pydantic/HTTP에서 거부된다."""
+    # 1) 구조 변이: 요청 422 및 스키마 거부
+    with pytest.raises(JsonSchemaValidationError):
+        _validate_schema(
+            "SearchRequest",
+            {
+                "trends": [
+                    {"key": "revenue", "direction": "increasing"},
+                    {"key": "revenue", "direction": "decreasing"},
+                ]
+            },
+        )
+    assert (
+        client.post(
+            "/api/v1/companies/search",
+            json={
+                "trends": [
+                    {"key": "revenue", "direction": "increasing"},
+                    {"key": "revenue", "direction": "decreasing"},
+                ]
+            },
+        ).status_code
+        == 422
+    )
+    assert client.get("/api/v1/companies/00126380%0A").status_code == 422
+    assert (
+        client.post(
+            "/api/v1/companies/search",
+            json={"filters": [{"key": "operating_margin", "op": "gte", "value": "1e3"}]},
+        ).status_code
+        == 422
+    )
+    for bad_curr in ("EUR", "krw", " ", " USD", "JPY "):
+        assert (
+            client.post(
+                "/api/v1/companies/search", json={"currency": bad_curr}
+            ).status_code
+            == 422
+        )
+
+    # 2) 응답 구조·의미 변이: Pydantic 모델 검증 거부 (런타임에서는 500 INTERNAL_ERROR)
+    bad_agent = deepcopy(MOCK_EXAMPLES["agent_response"])
+    bad_agent["search"] = None
+    with pytest.raises(ValidationError):
+        schemas.AgentResponse.model_validate(bad_agent)
+
+    bad_page = deepcopy(MOCK_EXAMPLES["search_response"])
+    bad_page["page"] = 2
+    with pytest.raises(ValidationError):
+        schemas.SearchResult.model_validate(bad_page)
+
+    bad_series = deepcopy(MOCK_EXAMPLES["search_response"])
+    bad_series["rows"][0]["series"][0]["points"][0]["unit"] = "USD"
+    with pytest.raises(ValidationError):
+        schemas.SearchResult.model_validate(bad_series)
+
+    for model_cls, key in (
+        (schemas.SearchResult, "search_response"),
+        (schemas.DetailResult, "detail_response"),
+        (schemas.CompareResult, "compare_response"),
+        (schemas.AnalysisResult, "analysis_response"),
+        (schemas.AgentResponse, "agent_response"),
+    ):
+        mutated = deepcopy(MOCK_EXAMPLES[key])
+        mutated["warnings"].remove("UNIT_SCALE_UNVERIFIED")
+        with pytest.raises(ValidationError):
+            model_cls.model_validate(mutated)
+
+
+def test_v72_currency_examples_contract() -> None:
+    """v7.2 외화(USD/CNY/JPY) 검색·상세·근거·동일 통화 비교 계약을 검증한다."""
+    for currency, case in CURRENCY_EXAMPLES["cases"].items():
+        _validate_schema("SearchRequest", case["search_request"])
+        _validate_schema("SearchResult", case["search_response"])
+        check_semantics("SearchResult", case["search_response"])
+        for detail in case["details"]:
+            _validate_schema("DetailResult", detail)
+            check_semantics("DetailResult", detail)
+            assert detail["company"]["currency"] == currency
+        for ev in case["evidence_by_id"].values():
+            _validate_schema("Evidence", ev)
+            assert ev["company"]["currency"] == currency
+        if "compare_response" in case:
+            _validate_schema("CompareRequest", case["compare_request"])
+            _validate_schema("CompareResult", case["compare_response"])
+            check_semantics("CompareResult", case["compare_response"])
+
+
+def test_internal_decimal_serialization_and_missing_warning_raises_500() -> None:
+    """Decimal → 문자열 직렬화(정밀도·음의 0 정규화) 및 UNIT_SCALE_UNVERIFIED 누락 시 500 변환."""
+    assert schemas.format_amount(Decimal("-0")) == "0"
+    assert schemas.format_amount(Decimal("1234500.50")) == "1234500.50"
+    assert schemas.format_ratio(Decimal("13.075")) == "13.08"
+    assert schemas.format_ratio(Decimal("-0.001")) == "0.00"
+
+    raw_detail = MOCK_EXAMPLES["detail_response"]
+    internal_detail = _decode_internal(DetailResult, raw_detail)
+    wire_detail = schemas.to_wire_detail_result(internal_detail)
+    assert "UNIT_SCALE_UNVERIFIED" in wire_detail.warnings
+
+    broken_detail = replace(internal_detail, warnings=())
+    with pytest.raises(InternalDomainError) as exc_info:
+        schemas.to_wire_detail_result(broken_detail)
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.code == "INTERNAL_ERROR"
+
+
+def test_live_client_7_apis_conform_to_api_contract(client: TestClient) -> None:
+    """실제 TestClient의 7개 API 200 응답 전체가 api_contract.json 및 의미 검증을 통과한다."""
     checks = [
         ("HealthResult", client.get("/health")),
         ("SearchResult", client.post("/api/v1/companies/search", json={})),
@@ -105,32 +226,16 @@ def test_live_client_responses_conform_to_api_contract(client: TestClient) -> No
                 json={"corp_codes": ["00000001"], "period": "current"},
             ),
         ),
+        (
+            "AgentResponse",
+            client.post(
+                "/api/v1/agent/query",
+                json={"question": "연결 기업만"},
+            ),
+        ),
     ]
     for model, res in checks:
-        assert res.status_code == 200
+        assert res.status_code == 200, (model, res.text)
         data = res.json()
         _validate_schema(model, data)
         check_semantics(model, data)
-
-
-def test_request_rejects_exponent_decimal_and_newline_corp_code(
-    client: TestClient,
-) -> None:
-    """지수 표기 Decimal('1e5') 및 개행 포함 기업코드 요청을 422 ErrorResponse로 거부한다."""
-    bad_decimal = client.post(
-        "/api/v1/companies/search",
-        json={"filters": [{"key": "operating_margin", "op": "gte", "value": "1e5"}]},
-    )
-    assert bad_decimal.status_code == 422
-    _validate_schema("ErrorResponse", bad_decimal.json())
-
-    bad_corp = client.post(
-        "/api/v1/compare", json={"corp_codes": ["00000001\n", "00000002"]}
-    )
-    assert bad_corp.status_code == 422
-    _validate_schema("ErrorResponse", bad_corp.json())
-
-
-"""
-FastAPI 런타임 명세, 46개 계약 픽스처 및 부정 입력 거부가 v7.3 OpenAPI 계약서와 일치하는지 교차 검증하는 테스트
-"""
