@@ -20,7 +20,7 @@ import type {
 } from './types';
 
 /**
- * Ajv 2020-12 구조 검증과 도메인 업무 의미 검증을 결합해 API 응답 무결성을 보장하는 런타임 검증기
+ * Ajv 2020-12 구조 검증과 v7.3 단위 경고(UNIT_SCALE_UNVERIFIED)·통화 일관성 의미 검증을 결합한 런타임 검증기
  */
 
 const accounts: Key[] = [
@@ -68,6 +68,8 @@ const eq = (a: unknown, b: unknown): boolean => {
 const unique = (a: string[]) => new Set(a).size === a.length;
 // 순서 무관 집합 일치 여부 검증용 헬퍼
 const sameSet = (a: string[], b: string[]) => unique(a) && a.length === b.length && a.every((x) => b.includes(x));
+// v7.3 필수 단위 미검증 경고 전파 여부 확인용 헬퍼
+const hasUnitWarning = (r: { warnings: string[] }) => r.warnings.includes('UNIT_SCALE_UNVERIFIED');
 // 계정/지표 키와 기간 슬롯을 단일 식별 문자열로 결합
 const slot = (v: Value) => `${v.key}:${v.period}`;
 
@@ -78,11 +80,12 @@ const seriesOK = (s: Series) =>
   eq(s.points.map((v) => v.period), periods) && s.points.every((v) => v.key === s.key);
 
 /**
- * 기업 상세 응답의 27개 계정·18개 지표·15개 시계열 커버리지 및 단위 일치 검증
+ * 기업 상세 응답의 단위 경고 포함, 27개 계정·18개 지표·15개 시계열 커버리지 및 단위 일치 검증
  */
 const detailOK = (r: DetailResult) => {
   const all = [...r.accounts, ...r.metrics];
   return (
+    hasUnitWarning(r) &&
     eq(r.accounts.map(slot), accounts.flatMap((k) => periods.map((p) => `${k}:${p}`))) &&
     eq(r.metrics.map(slot), metrics.flatMap((k) => periods.map((p) => `${k}:${p}`))) &&
     r.accounts.every((v) => v.unit === r.company.currency) &&
@@ -98,11 +101,12 @@ const detailOK = (r: DetailResult) => {
 };
 
 /**
- * 검색 결과의 페이지네이션 경계, 결측 제외 건수, 평균 표본 수 및 통화·FS 조건 일치 검증
+ * 검색 결과의 단위 경고, 페이지네이션 경계, 결측 제외 건수, 평균 표본 수 및 과거 시계열 통화 일치 검증
  */
 const searchOK = (r: SearchResult) => {
   const a = r.applied;
   return (
+    hasUnitWarning(r) &&
     unique(a.trends.map((t) => t.key)) &&
     r.page === a.page &&
     r.page_size === a.page_size &&
@@ -124,6 +128,7 @@ const searchOK = (r: SearchResult) => {
         row.series.every(
           (s) =>
             seriesOK(s) &&
+            s.points.every((v) => v.unit === row.company.currency) &&
             s.corp_code === row.company.corp_code &&
             eq(s.points.find((v) => v.period === a.period), row.values.find((v) => v.key === s.key))
         )
@@ -132,7 +137,7 @@ const searchOK = (r: SearchResult) => {
 };
 
 /**
- * 비교 결과의 동일 기준(통화/FS/연도/보고서) 및 첫 기업 대비 차이(differences) 무결성 검증
+ * 비교 결과의 단위 경고, 동일 기준(통화/FS/연도/보고서) 및 첫 기업 대비 차이(differences) 무결성 검증
  */
 const compareOK = (r: CompareResult) => {
   const base = r.companies[0].company;
@@ -142,6 +147,7 @@ const compareOK = (r: CompareResult) => {
     return [...d.accounts, ...d.metrics].find((v) => v.key === k && v.period === r.period)!;
   };
   return (
+    hasUnitWarning(r) &&
     unique(codes) &&
     r.companies.every(
       (d) =>
@@ -166,12 +172,13 @@ const compareOK = (r: CompareResult) => {
 };
 
 /**
- * unavailable 모드 분석 결과에 빈 섹션 배열이 강제되는지 확인
+ * unavailable 모드일 때 빈 섹션 배열 강제 및 정상/대체 분석 시 단위 경고 포함 여부 확인
  */
-const analysisOK = (r: AnalysisResult) => r.mode !== 'unavailable' || r.sections.length === 0;
+const analysisOK = (r: AnalysisResult) =>
+  r.mode === 'unavailable' ? r.sections.length === 0 : hasUnitWarning(r);
 
 /**
- * Agent 응답의 status·intent별 허용 패널 조합 및 분석 대상 기업 일치 검증
+ * Agent 응답의 status·intent별 허용 패널 조합, 단위 경고 전파 및 분석 대상 기업 일치 검증
  */
 const agentOK = (r: AgentResponse) => {
   const fields = ['search', 'detail', 'comparison', 'analysis'] as const;
@@ -196,6 +203,10 @@ const agentOK = (r: AgentResponse) => {
     (r.comparison && !compareOK(r.comparison)) ||
     (r.analysis && !analysisOK(r.analysis))
   ) {
+    return false;
+  }
+  // 수치 패널이나 유효 분석 결과가 포함된 응답에는 반드시 UNIT_SCALE_UNVERIFIED 경고를 전파해야 함
+  if ((r.search || r.detail || r.comparison || (r.analysis && r.analysis.mode !== 'unavailable')) && !hasUnitWarning(r)) {
     return false;
   }
   if (r.analysis) {
@@ -243,7 +254,6 @@ export function validateSemantics(model: string, data: unknown): boolean {
         return true;
     }
   } catch {
-    // 예기치 않은 구조 접근 예외를 false로 안전하게 변환해 계약 오류로 처리
     return false;
   }
 }
@@ -271,7 +281,7 @@ export function createValidator(contractData: Contract, compile: Compile) {
   };
 }
 
-// 설계 문서(03_SDS.md) 규격에 맞춘 Ajv 2020-12 인스턴스 생성(강제 형변환·기본값 주입 비활성화)
+// 설계 문서 규격에 맞춘 Ajv 2020-12 인스턴스 생성(강제 형변환·기본값 주입 비활성화)
 const ajv = new Ajv2020({ strict: false, allErrors: true, coerceTypes: false, useDefaults: false });
 
 /**
@@ -283,5 +293,5 @@ export const validate = createValidator(contract as Contract, (schema) => {
 });
 
 /**
- * 스키마 구조 검증(Ajv)과 도메인 의미 검증을 분리·캐싱하여 계약 위반 응답의 UI 유입을 사전에 차단하는 구조
+ * v7.3 계약 기준의 UNIT_SCALE_UNVERIFIED 전파 및 시계열 통화 일치 검증을 포함해 무결성을 보장하는 구조
  */
