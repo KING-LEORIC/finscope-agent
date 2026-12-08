@@ -17,7 +17,7 @@ import type { DisplayScale } from '../utils/formatters';
 import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
- * 시안 A~D의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 질의를 실행하는 기업 탐색 페이지
+- 시안 A~D의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 질의를 실행하는 기업 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -48,7 +48,7 @@ const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
 ];
 
 /**
- * 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 질문을 입력하면 즉시 /agent로 연결해 주는 코파일럿 패널
+- 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 질문을 입력하면 즉시 /agent로 연결해 주는 코파일럿 패널
  */
 function CopilotSidePanel({
   selectedCodes,
@@ -118,7 +118,7 @@ function CopilotSidePanel({
 }
 
 /**
- * 시안 A~D 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
+- 시안 A~D 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -147,7 +147,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   }, [runSearch]);
 
   /**
-   * 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 자동 질의 실행
+- 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 자동 질의 실행
    */
   const goToAgentWithQuestion = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
@@ -574,7 +574,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
             selectedCodes={selectedCodes}
             question={agentInput}
             setQuestion={setAgentInput}
-            loading={false}
             onAskAgent={goToAgentWithQuestion}
           />
         )}
@@ -590,5 +589,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 탐색 화면에서 AI 질문 시 즉시 /agent로 직행해 일원화된 Agent 경험을 제공하는 탐색 페이지
+- 탐색 화면에서 AI 질문 시 즉시 /agent로 직행해 일원화된 Agent 경험을 제공하는 탐색 페이지
  */
