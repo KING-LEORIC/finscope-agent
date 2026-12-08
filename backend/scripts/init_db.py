@@ -1,15 +1,14 @@
 """SQLite 데이터베이스 최초 구축 CLI."""
 
-from pathlib import Path
-
+from app.core.config import get_settings
 from app.data.etl import build_database
 
-DATA_ROOT = Path(__file__).resolve().parents[2] / "data"
+settings = get_settings()
 
-DART_PATH = DATA_ROOT / "raw" / "dart_financials_2025_all.csv"
-KRX_PATH = DATA_ROOT / "raw" / "krx_listings_20261204.csv"
-DB_PATH = DATA_ROOT / "processed" / "finsight.db"
-REPORT_PATH = DATA_ROOT / "processed" / "quality_report.json"
+DART_PATH = settings.raw_csv_path
+KRX_PATH = settings.resolved_data_root / "raw" / "krx_listings_20261204.csv"
+DB_PATH = settings.db_path
+REPORT_PATH = settings.quality_report_path
 
 AS_OF_DATE = "2026-12-04"
 

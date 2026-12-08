@@ -7,6 +7,7 @@ from decimal import Decimal, localcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .account_map import ACCOUNT_MAP
 from .database import connect_db, initialize_schema, transaction, validate_database
 from .krx_loader import FIELD_MAP, load_krx_csv
 from .loader import RAW_COLUMNS, load_csv, sha256_file
@@ -21,21 +22,6 @@ AMOUNT_COLUMNS = [
 ]
 
 AMOUNT_PATTERN = re.compile(r"[+-]?[0-9]+(?:\.[0-9]+)?")
-
-STANDARD_ACCOUNTS = {
-    "assets": ("ifrs-full_Assets", ("BS",)),
-    "liabilities": ("ifrs-full_Liabilities", ("BS",)),
-    "equity": ("ifrs-full_Equity", ("BS",)),
-    "current_assets": ("ifrs-full_CurrentAssets", ("BS",)),
-    "current_liabilities": ("ifrs-full_CurrentLiabilities", ("BS",)),
-    "revenue": ("ifrs-full_Revenue", ("IS", "CIS")),
-    "operating_income": ("dart_OperatingIncomeLoss", ("IS", "CIS")),
-    "net_income": ("ifrs-full_ProfitLoss", ("IS", "CIS")),
-    "operating_cash_flow": (
-        "ifrs-full_CashFlowsFromUsedInOperatingActivities",
-        ("CF",),
-    ),
-}
 
 
 def now_kst() -> str:
@@ -129,7 +115,7 @@ def collect_account_statistics(df) -> dict:
     candidates = df[df["account_detail"].eq("-")]
     company_count = int(df["corp_code"].nunique())
 
-    for key, (account_id, statements) in STANDARD_ACCOUNTS.items():
+    for key, (statements, account_id) in ACCOUNT_MAP.items():
         rows = candidates[
             candidates["account_id"].eq(account_id)
             & candidates["sj_div"].isin(statements)
