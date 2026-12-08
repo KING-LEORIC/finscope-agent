@@ -1,10 +1,10 @@
 # API SPEC | 요청·응답 통합 명세
 
-v7.3 · 2026-12-07 · D 계약 / B·C 생성 로직 / A 화면 연결
+v7.4 · 2026-12-08 · D 계약 / B·C 생성 로직 / A 화면 연결
 
 **사용 방법:** 필요한 API 하나를 선택한다. 요청 → 내부 처리 → 응답 예시 → 전체 필드 → 예외·시험 순서로 읽는다. 중첩 객체는 같은 문서의 공통 모델 링크로 이동한다. 큰 JSON 예시는 발췌이며 실제 구현에는 전체 fixture를 사용한다.
 
-백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로·필드·타입·필수 여부는 v7과 동일하다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.3은 SQLite 및 상장 매칭 조회 범위만 변경하며 기존 HTTP 경로·타입·fixture는 변경하지 않는다.
+백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로·필드·타입·필수 여부는 v7과 동일하다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.4는 v7.3의 SQLite 및 상장 매칭 조회 범위를 유지하며 갱신·Repository 내부 정책만 보강한다. 기존 HTTP 경로·타입·fixture는 변경하지 않는다.
 
 ## 빠른 찾기
 | Method | Path | 요청 | 응답 | HTTP 오류 |
@@ -886,5 +886,5 @@ request_id는 서버에서 발급하고 로그와 연결한다. details는 항�
 - 기존 46개 HTTP 시나리오 외의 [외화 독립 합성 예제](contracts/currency_examples.json)는 USD/CNY/JPY 검색·상세, USD 동일 통화 비교 및 각각의 근거를 포함한다. 실제 외화 회사 및 실제 검색 엔진의 결과는 아니다. [외화 검사](contracts/validate_currency.py)와 기존 [부정 검사](contracts/validate_negative.py)를 실행한다.
 
 
-## v7.3 조회 범위 및 호환성
+## v7.4 조회 범위 및 호환성
 검색·상세·비교·분석·Agent 모두 B의 동일 상장 매칭 집합을 사용한다. 제외된 기업의 직접 상세/비교/분석은 기존 COMPANY_NOT_FOUND(404), Agent는 기존 미존재/재질문 정책, 제외 근거는 EVIDENCE_NOT_FOUND(404). 검색 `excluded_missing`은 상장 후보 내 기존 결측 의미를 유지하며 상장 제외 189개를 포함하지 않는다. 마지막 정상 목록이 있으면 KRX 장애만으로 503을 반환하지 않는다. 정상 목록이 없거나 DB가 미준비면 기존 503. JSON 예제는 합성 데이터이며 2,602를 강제하지 않는다. 거래정지·실시간 상장 확인 및 KRX 갱신일 UI 필드는 제공하지 않는다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).

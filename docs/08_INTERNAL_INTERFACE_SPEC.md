@@ -1,6 +1,6 @@
 # INTERNAL INTERFACE SPEC | 백엔드 모듈 간 인터페이스 및 스키마
 
-v7.3 · 2026-12-07 · D 계약 책임 / B·C 구현 및 검토 / A 승인
+v7.4 · 2026-12-08 · D 계약 책임 / B·C 구현 및 검토 / A 승인
 
 **읽는 방법:** 담당 구간의 호출 표 → 해당 객체 필드 사전 → 예시 → 인수 기준 순으로 확인한다. 본 문서는 기존 v7 계약을 개발자가 쉽게 사용할 수 있도록 통합 설명한다. 기존 함수 시그니처와 외부 API는 유지하며, SDS에 이름만 있던 내부 `AgentResponse`는 v7.1 참조 코드에 추가했다. 팀 승인 및 실제 앱 이관은 별도다.
 
@@ -537,7 +537,7 @@ NEED_CLARIFICATION/UNSUPPORTED는 검색 요청 None, 기업코드 빈 tuple, ne
 | Day2 C → D | FinanceService | 45개 값, 15시리즈, 검색/비교 계약 |
 | Day3 C/D → A | 실제 API/Agent | 46개 응답 시나리오 및 오류, 초기 목록, wire 검증 |
 
-**D가 확정할 사항(현재 소스에서 정확한 타입이 미정의):** `agent/tools.py.execute`의 반환 컨테이너/분기 표현, 도메인 예외 클래스의 정확한 이름·생성자, LLM SDK 예외 클래스. 예컨대 execute 결과를 네 패널과 경고를 갖는 내부 컨테이너로 표현할 수 있으나 이는 제안이며 기존 계약의 확정 타입이 아니다. `AgentResponse`는 기존 wire 구조에 대응하는 내부 참조 모델을 v7.1에 추가했으므로 D가 실제 구현과 대조하여 승인한다. 담당 변경은 별도 합의 없이는 하지 않는다. 팀 최신 dev 소스는 이 ZIP에 없으므로 병합 전 대조한다.
+**D가 추가 확인할 사항:** `agent/tools.py.execute`의 반환 컨테이너/분기 표현과 실제 LLM SDK 예외 변환. 공통 도메인 예외 클래스는 사용자 제공 2026-12-08 코드에서 확인했다(아래 참조). 예컨대 execute 결과를 네 패널과 경고를 갖는 내부 컨테이너로 표현할 수 있으나 이는 제안이며 기존 계약의 확정 타입이 아니다. `AgentResponse`는 기존 wire 구조에 대응하는 내부 참조 모델을 v7.1에 추가했으므로 D가 실제 구현과 대조하여 승인한다. 담당 변경은 별도 합의 없이는 하지 않는다. 팀 최신 dev 소스는 이 ZIP에 없으므로 병합 전 대조한다.
 
 ## 9. 테스트 및 계약 변경 규칙
 
@@ -557,5 +557,9 @@ python docs/contracts/examples/internal_flow_example.py
 ## v7.2 금액 단위 계약 (DATA SPEC 11절 참조)
 B의 `AccountBundle.accounts` 27개 Value의 금액은 원본 ×1 Decimal 또는 None, `Value.unit == CompanyRef.currency`이다. `Evidence.raw_amount`는 원문, Evidence.amount는 해당 숫자; 새 필드 또는 별도 배율 필드를 추가하지 않는다. `AccountBundle.warnings`의 `UNIT_SCALE_UNVERIFIED`는 C/D가 검색·상세·비교·유효 분석과 해당 Agent 응답에 전파한다. C의 비율 단위 %, 차이 pp 및 동일 통화 비교 제약은 유지한다. D의 wire 변환은 숫자 문자열 정밀도 유지, A의 표시/필터 변환은 기본 통화와 표시 배율을 분리한다. 표본 기반 단위 가정이므로 전수 검증 완료라고 주장하지 않는다. 상세 책임·예외는 02/04/05 문서를 기준으로 한다.
 
-## v7.3 B/D 인수인계 (공통 Protocol 변경 없음)
+## v7.4 B/D 인수인계 (공통 Protocol 변경 없음)
 B가 `prepare_repository(data_root: str | Path, krx_api_key: str) -> SQLiteRepository`를 제공한다. D는 설정에서 검증한 필수 KRX_API_KEY를 전달하고 기존 lifespan의 repository 생성 호출만 교체한다. 미설정·공백 키는 설정 오류로 기동을 중단한다. 키 설정 후 API 호출 실패 시 마지막 정상 목록을 유지한다. B의 concrete class/SQL/초기 적재·갱신 로직은 B 내부다. 5개 DataRepository 함수의 시그니처·공통 모델·Evidence ID 알고리즘은 동일하다. `resolve/list_companies/get_company/get_accounts/get_evidence` 전부 기동 당시 동일 상장 집합 사용. C는 기존 `build_index(repository)` 그대로 사용한다. 수동 갱신은 서버 중지 → 스크립트 → 재시작이므로 C에 새 갱신 함수 요구 없음. 미매칭 기업은 원본만 보존하고 기존 도메인 미존재 오류를 사용한다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
+
+### 실제 공통 코드 확인 (2026-12-08)
+
+`app.core.errors`에서 `CompanyNotFoundError(corp_code=...)`, `EvidenceNotFoundError(evidence_id=...)`, `DataNotReadyError(message=..., details=...)` 사용. 키 미설정은 `app.core.config.ConfigurationError` 및 `validate_krx_api_key` 사용. HTTPException을 B에서 생성하지 않는다. `CompanyRef`, `Value`, `Evidence`, `AccountBundle`은 기존 frozen dataclass이며 27슬롯 계약 유지. `DataRepository`의 5개 함수는 기존 정의 그대로 유지한다. `api/deps.py`의 `ReadyState(dataset_hash, company_count)` 및 `get_repository` 등을 변경하지 않는다. B의 기동 시점 Evidence 인덱스는 근거 단독 요청을 지원하고, C는 기존 기간 검증과 계산을 유지한다. 상세는 DATABASE SPEC 8.1 및 DATA SPEC 7·11·13절을 따른다.

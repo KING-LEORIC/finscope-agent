@@ -1,6 +1,6 @@
 # UI SPEC | 화면 및 컴포넌트 설계
 
-v7.3 · 2026-12-07 · A 책임 / D API 검토
+v7.4 · 2026-12-08 · A 책임 / D API 검토
 
 ## 화면 구성
 | 화면 | 경로 | 참고 | Must | Should/제외 |
@@ -81,5 +81,5 @@ Day1에는 네 page 파일의 뼈대를 생성하고 ExplorePage에서 초기 Mo
 [정밀 표시/필터 변환 TypeScript 참조](contracts/examples/currency_format.ts)는 기존 `frontend/src/utils/formatters.ts` 및 FilterPanel에 선별 반영한다. 현재 UI 코드의 변경본은 포함하지 않는다.
 
 
-## v7.3 화면 호환성
+## v7.4 화면 호환성
 화면 및 API 요청/응답 구조는 그대로 사용한다. 목록·검색·비교 선택·Agent 결과는 백엔드의 상장 매칭 기업 집합으로 제한된다. `company_count`, `universe_count`는 통화 필터 전 분석 대상 수이며 기존 fixture는 합성 예시다. 상장 필터 UI 또는 KRX 직접 호출은 추가하지 않는다. 기존 404/503 상태를 재사용한다. “현재”는 마지막 정상 KRX 기준일의 상장 목록을 뜻하며 거래 가능성을 보장하지 않는다. 별도 최신성 표시 필드는 이번 범위 밖이다.
