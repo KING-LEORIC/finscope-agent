@@ -6,8 +6,9 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 
-from app.agent.router import RetryBudget, plan
+from app.agent.router import LLM_PLAN_SCHEMA, RetryBudget, plan
 from app.agent.tools import (
     DisallowedToolError,
     ToolCallLimitError,
@@ -198,6 +199,67 @@ class ConflictCodeRepository(FakeRepository):
             )
             return [c1, conflict_c2]
         return super().resolve(query)
+
+
+def test_metric_question_resolves_exact_company_without_a_model(router_repo, empty_ctx):
+    """명시된 기업의 지표 질문을 상세와 분석으로 전달한다."""
+    result = plan("삼성전자 영업이익률 알려줘", empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent, result.period) == ("READY", "DETAIL", "current")
+    assert result.corp_codes == ("00126380",)
+    assert result.needs_analysis
+
+
+def test_metric_question_suggests_candidates_for_ambiguous_company(router_repo, empty_ctx):
+    """‘삼성’처럼 복수 기업에 해당하는 질문에는 선택 가능한 기업을 안내한다."""
+    result = plan("삼성 지표 알려줘", empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "NEED_CLARIFICATION"
+    assert "삼성전자(005930), 삼성SDI(006400)" in result.message
+    assert not result.corp_codes
+
+
+def test_colloquial_operating_income_decline_plans_three_period_search(router_repo, empty_ctx):
+    """‘계속 떨어지는’ 표현을 영업이익 3기간 감소 조건으로 해석한다."""
+    result = plan(
+        "최근 3년간 영업이익 계속 떨어지는 회사 알려줘",
+        empty_ctx,
+        _deadline(),
+        repository=router_repo,
+    )
+
+    assert (result.state, result.intent) == ("READY", "SEARCH")
+    assert result.search_request is not None
+    assert result.search_request["trends"] == [{"key": "operating_income", "direction": "decreasing"}]
+
+
+def test_llm_search_schema_accepts_complete_request_and_rejects_extra_fields():
+    """공급자 스키마에서 검색 객체의 필수 키와 중첩 필드를 검사한다."""
+    validator = Draft202012Validator(LLM_PLAN_SCHEMA)
+    payload = {
+        "state": "READY",
+        "intent": "SEARCH",
+        "period": "current",
+        "needs_analysis": False,
+        "company_queries": [],
+        "message": "",
+        "search_request": {
+            "query": "",
+            "currency": "KRW",
+            "fs_div": None,
+            "period": "current",
+            "filters": [{"key": "debt_ratio", "op": "lte", "value": "100"}],
+            "trends": [],
+            "sort": {"key": "revenue", "direction": "desc"},
+            "page": 1,
+            "page_size": 20,
+        },
+    }
+    assert validator.is_valid(payload)
+    assert validator.is_valid({**payload, "search_request": None})
+    # 최상위 객체뿐 아니라 정렬처럼 중첩된 객체에도 임의 필드를 허용하지 않는다.
+    payload["search_request"]["sort"]["extra"] = True
+    assert not validator.is_valid(payload)
 
 
 # ---------------------------------------------------------------------------
