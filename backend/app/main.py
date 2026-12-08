@@ -1,6 +1,7 @@
-"""FastAPI 애플리케이션 엔트리포인트 (1차 기본 서버).
+"""FastAPI 애플리케이션 엔트리포인트 (2차: companies·analysis 라우터 등록).
 
-/health, 공통 ErrorResponse 오류 핸들러, CORS 및 OpenAPI 422 스키마 정렬을 제공한다.
+/health, 탐색·상세·근거·비교·분석 라우트, 공통 ErrorResponse 오류 핸들러,
+CORS 및 OpenAPI 422 스키마 정렬을 제공한다.
 """
 import logging
 from contextlib import asynccontextmanager
@@ -13,6 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
+from app.api.analysis import router as analysis_router
+from app.api.companies import router as companies_router
 from app.api.deps import ReadyState, get_ready_state
 from app.core.config import Settings, get_settings
 from app.core.errors import DomainError, ErrorCode
@@ -156,6 +159,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             dataset_hash=state.dataset_hash,
             company_count=state.company_count,
         )
+
+    app.include_router(companies_router)
+    app.include_router(analysis_router)
 
     def custom_openapi() -> dict[str, Any]:
         if app.openapi_schema is not None:
