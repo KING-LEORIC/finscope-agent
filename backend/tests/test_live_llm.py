@@ -6,7 +6,6 @@
 from time import monotonic
 
 import pytest
-from openai import OpenAI
 
 from app.core.config import Settings
 from app.core.internal_models import (
@@ -38,8 +37,8 @@ def live_generator(pytestconfig):
     if not settings.llm_api_key.strip() or not settings.llm_model.strip():
         pytest.skip("LLM_API_KEY와 LLM_MODEL 설정이 필요합니다.")
 
-    with OpenAI(api_key=settings.llm_api_key.strip()) as sdk:
-        yield DefaultReportGenerator(OpenAILLMClient(settings, sdk=sdk))
+    # 클라이언트가 요청별 SDK 연결을 만들고 종료한다.
+    return DefaultReportGenerator(OpenAILLMClient(settings))
 
 
 @pytest.fixture
