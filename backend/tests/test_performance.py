@@ -6,11 +6,6 @@ from time import perf_counter
 
 import pytest
 
-# 실데이터 저장소 및 스크리닝/상세 서비스 참조 목적
-from app.data.repository import prepare_repository
-from app.finance.screening import build_index
-from app.finance.service import FinanceService
-
 """
 실제 finsight.db 환경에서 warm 검색/상세 조회 각 20회의 p95 지연시간이 N02 목표(2.0초 이하)를 충족하는지 측정하는 테스트
 """
@@ -34,11 +29,15 @@ def test_warm_search_and_detail_p95_under_2_seconds() -> None:
     if not db_path.exists() or not krx_key:
         pytest.skip("실제 finsight.db 또는 KRX_API_KEY가 없어 성능 측정을 건너뜁니다.")
 
+    # repository 구현 전 pytest 수집 단계에서 ImportError가 나지 않도록 지연 import 적용
+    from app.data.repository import prepare_repository
+    from app.finance.screening import build_index
+    from app.finance.service import FinanceService
+
     repo = prepare_repository(DATA_ROOT, krx_key)
     index = build_index(repo)
     service = FinanceService(repo, index)
 
-    # 1회 warm-up 이후 20회 반복 측정
     service.screen(
         {
             "query": "",
