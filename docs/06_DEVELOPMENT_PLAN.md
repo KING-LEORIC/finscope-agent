@@ -1,6 +1,6 @@
 # DEVELOPMENT PLAN | 담당자별 파일 구현 순서
 
-v7.2 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 B의 수정 대상 3개 파일만 포함
+v7.3 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 문서·계약·DB 참조 DDL/검증만 포함
 
 전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다. 내부 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)와 참조 코드에 따른다. 기존 순번과 담당은 유지한다. v7.1 추가 문서/예제는 D Day1 보완 작업이며 B/C 검토, A 승인 대상이다. v7.2 통화 보완은 기존 파일 순서·담당을 유지한다.
 
@@ -32,7 +32,7 @@ Reviewer: D (API) / C (수치 UI)
 | 06 | `docs/07_TEST_PLAN.md` | 시험 기준 (B/C/D 검토) | SRS / API_SPEC |
 | 07 | `docs/CHANGELOG.md` | 변경 이력·검증 및 한계 | 전체 문서 |
 | 08 | `docs/references/*.webp` | 제공 UI 이미지 4개 | — |
-| 09 | `.gitignore` | CSV/Parquet/.env/node_modules 제외 | — |
+| 09 | `.gitignore` | CSV/SQLite/.env/node_modules 제외 | — |
 | 10 | `frontend/package.json` | Vite 및 UI/test 의존성 | — |
 | 11 | `frontend/package-lock.json` | npm 설치 재현 | package.json |
 | 12 | `frontend/index.html` | SPA entry | — |
@@ -116,12 +116,19 @@ Reviewer: C (계정·수식)
 ### Day 2
 | 순서 | 파일 | 구현 내용 / 완료 기준 | 선행 계약·파일 |
 |---:|---|---|---|
+| 07a | `data/raw/krx_listings_20261204.csv` | API seed 복사 (Git 제외) | KRX 원본 |
+| 07b | `docs/09_DATABASE_SPEC.md`, `docs/db/schema.sql`, `docs/db/verify_db.py` | DDL·실데이터 참조 검증 | DATA SPEC |
+| 07c | `backend/app/data/schema.sql`, `database.py` | DDL 이관·연결/트랜잭션 | 참조 DDL |
+| 07d | `backend/tests/fixtures/krx_mini.csv`, `backend/tests/test_krx_loader.py`, `backend/app/data/krx_loader.py` | CSV/API 검증 및 매핑 | KRX seed |
 | 08 | `backend/tests/test_etl.py` | 행 보존·원자적 저장 | etl |
-| 09 | `backend/app/data/etl.py` | Parquet·품질 보고서 | loader |
-| 10 | `data/processed/financials.parquet` | 정제 산출물 (자동 생성) | ETL |
+| 09 | `backend/app/data/etl.py` | SQLite·품질 보고서 | loader |
+| 09a | `backend/scripts/init_db.py` | 최초 DB 구축 CLI | etl, krx_loader |
+| 10 | `data/processed/finsight.db` | 정제 산출물 (자동 생성) | ETL |
 | 11 | `data/processed/quality_report.json` | 품질 보고서 (자동 생성) | ETL |
+| 11a | `backend/tests/test_listing_sync.py`, `backend/app/data/listing_sync.py` | 원자적 교체/실패 유지/하루 1회 | database, krx_loader |
+| 11b | `backend/scripts/sync_krx.py` | 서버 중지 후 수동 갱신 | listing_sync |
 | 12 | `backend/tests/test_repository.py` | 충돌/IS-CIS/근거/기간 | repository |
-| 13 | `backend/app/data/repository.py` | 기업 조회·근거·중복 처리 | account_map, etl, schemas |
+| 13 | `backend/app/data/repository.py` | 상장 필터, 기업 조회·근거·중복 처리, prepare_repository | account_map, etl, listing_sync, schemas |
 
 ### Day 3
 | 순서 | 파일 | 구현 내용 / 완료 기준 | 선행 계약·파일 |
@@ -199,8 +206,8 @@ Reviewer: A (HTTP) / C (Agent)
 | 12 | `docs/contracts/examples/internal_contract.py` | 내부 모델/Protocol 참조, AgentResponse 보완 승인 | SDS / 08 |
 | 12a | `docs/08_INTERNAL_INTERFACE_SPEC.md` | 전체 내부 스키마·함수·오류·인수인계 (제공 문서 검토) | SDS / DATA / API 계약 |
 | 12b | `docs/contracts/examples/internal_flow_example.py` | 합성 전달 참조 예제 검사 | internal_contract / mock |
-| 13 | `backend/requirements.txt` | Python 의존성 고정 | — |
-| 14 | `backend/.env.example` | LLM 설정 예시 | — |
+| 13 | `backend/requirements.txt` | Python 의존성 고정(requests 추가, pyarrow가 다른 모듈에서 필요 없으면 제거) | — |
+| 14 | `backend/.env.example` | 환경변수 설정 예시(KRX_API_KEY 필수) | — |
 | 15 | `backend/pytest.ini` | pytest 경로·마커 설정 | — |
 | 16 | `backend/app/__init__.py` | 패키지 초기화 | — |
 | 17 | `backend/app/core/__init__.py` | 패키지 초기화 | — |
@@ -210,7 +217,7 @@ Reviewer: A (HTTP) / C (Agent)
 | 21 | `backend/app/core/protocols.py` | Repository/Finance/LLM/Agent Protocol | internal_models |
 | 22 | `backend/app/core/schemas.py` | 공통 Pydantic 모델 | 04_API_SPEC/API 계약서 |
 | 23 | `backend/app/core/semantic_rules.py` | Pydantic 의미 검증 이관(저장소 파일 직접 읽기 의존 제거) | docs/contracts/semantic_rules.py |
-| 24 | `backend/app/core/config.py` | 환경 설정·루트 경로 | — |
+| 24 | `backend/app/core/config.py` | 환경변수 및 공통 경로 관리 | — |
 | 25 | `backend/app/core/errors.py` | 도메인 오류 타입 | 04_API_SPEC/API 계약서 |
 | 26 | `backend/tests/conftest.py` | fake repo/generator fixture | schemas |
 | 27 | `backend/app/main.py` | health·오류 handler·준비 상태 | config, errors; Day2~3 실제 서비스 |
@@ -232,7 +239,7 @@ Reviewer: A (HTTP) / C (Agent)
 | 35 | `backend/tests/test_agent.py` | mock tool/LLM, timeout, injection | service |
 | 36 | `backend/app/agent/service.py` | 실행 횟수/문맥/결과 조합 | tools, router, generator |
 | 37 | `backend/app/api/agent.py` | Agent route | agent/service |
-| 38 | `backend/app/main.py` | 실제 lifespan/Agent route 통합 | config, errors; Day2~3 실제 서비스 |
+| 38 | `backend/app/main.py` | 실제 lifespan/Agent route 통합(B prepare_repository 호출 후 기존 인덱스 구축) | config, errors; Day2~3 실제 서비스 |
 | 39 | `backend/tests/test_api.py` | HTTP 및 응답 계약 / 초기 무필터 목록 회귀 | main, conftest |
 | 40 | `backend/tests/test_contract.py` | FastAPI 자동 생성 명세 및 wire 예시 대조 | main, api_contract.json |
 
@@ -248,7 +255,7 @@ Reviewer: A (HTTP) / C (Agent)
 
 ## 협업 및 작업량 관리
 - 단일 소유자 원칙. 공통 schemas/API 계약은 D만 수정, A/B/C 합의 후 동일 PR에서 타입·fixture 갱신. 다른 역할 1명 이상 리뷰.
-- CSV, Parquet, 실제 키는 Git 제외. lockfile은 커밋. Day1 Python/Node/SDK·Ajv 버전 고정. 복사 fixture는 docs 원본과 동기화하고 자동 생성물은 직접 편집하지 않는다.
+- CSV, SQLite(.db/-wal/-shm), 실제 키는 Git 제외. lockfile은 커밋. Day1 Python/Node/SDK·Ajv 버전 고정. 복사 fixture는 docs 원본과 동기화하고 자동 생성물은 직접 편집하지 않는다.
 - Day3 게이트 미달이면 선택 기능(스파크라인, 후속 질문, CSV export, 선택 상세 팝업)과 CSS 디테일을 먼저 중단. 필수 근거 조회는 유지. 실데이터 또는 LLM 미확보는 SKIP, 완료로 표시하지 않는다.
 - A는 공통 Table/Chart/AnalysisPanel을 재사용하고, B/C/D는 fake repo/finance로 계약 선행 테스트. Day4 이후 Must 변경은 오류 수정만 허용.
 
@@ -263,3 +270,6 @@ Reviewer: A (HTTP) / C (Agent)
 
 기존 소스 전체 덮어쓰기 금지. `currency_examples.json`과 `validate_currency.py`는 독립 계약 시험이며 실제 API나 기본 Mock 경로의 외화 검색을 구현한 것은 아니다. A/D는 기존 앱에 해당 검증 및 외화 테스트를 이관한다.
 
+
+## v7.3 이관 범위
+B가 SQLite 및 KRX를 구현한다. D는 필수 KRX_API_KEY 설정 검증/의존성/기동 함수 호출만 연결(기존 공통 모델·HTTP 변경 없음). A는 Git 제외 및 문서 확인, C는 기존 계산·검색 코드 유지 및 전체 후보 수 회귀 확인. 수동 갱신은 서버 중지 후 재시작으로 인덱스 일관성 확보. 기존 순서에 B의 07a~07d/09a/11a~11b를 추가하며 Day2 B→C/D 게이트에 상장 필터·갱신 실패 시험을 포함한다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).

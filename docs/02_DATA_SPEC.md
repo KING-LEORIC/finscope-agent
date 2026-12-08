@@ -1,6 +1,6 @@
 # DATA SPEC | 데이터·재무 계산 명세
 
-v7.2 · 2026-12-07 · B 데이터 / C 계산
+v7.3 · 2026-12-07 · B 데이터 / C 계산
 
 **검증 완료 (2026-12-07):** 원본 CSV 배치, SHA-256,
 기본 데이터 관측값 및 Git 제외 설정을 확인하였다.
@@ -51,7 +51,7 @@ with p.open('rb') as f:
 ```
 
 ## 2. 데이터 사전 (원본 21개 컬럼)
-원본 CSV 로딩 및 Parquet 저장 시 모든 원본 컬럼은
+원본 CSV 로딩 및 SQLite 저장 시 모든 원본 컬럼은
 문자열로 유지한다. 아래 자료형은 정규화 및 계산
 단계에서 적용하는 논리적 자료형이다.
 
@@ -161,7 +161,7 @@ IS와 CIS를 함께 고려해야 하며, SCE는 전체 원본의 약 36%이지�
 - 미검증: DART 공시 원문 대조, 전 계정 의미 검증, 최종 커버리지, 실행 속도 및 LLM 품질. 프로젝트 Day 1~5의 시험 범위에서 필요한 항목을 검증한다.
 
 ## 7. ETL·계정 매핑·근거 생성 (B)
-원본은 저장소 루트 `data/raw/dart_financials_2025_all.csv`이며 읽기 전용이다. 경로는 `config.py`의 저장소 루트 기준으로 해석한다. UTF-8-sig, `dtype=str, keep_default_na=False`로 로드하고 2절의 21개 컬럼, 2025/11011, 기업당 단일 공시·FS·통화 및 정확한 통화 코드 KRW/USD/CNY/JPY를 검증한다. 누락·공백·소문자·지원 외 코드 및 공백을 붙인 코드는 보정하지 않고 거부한다. 불일치 시 ETL을 실패 처리한다. 1부터 시작하는 CSV 데이터 레코드 순번(헤더 제외)을 `source_row_id`로 부여한다. 원본 문자열을 보존하고 금액은 정규화 시 Decimal로 파싱한다. 빈값과 잘못된 숫자를 구분하며 float 변환을 금지한다. `etl.py`는 `financials.parquet`와 `quality_report.json`을 임시 파일에 기록한 후 교체한다. 품질 보고서에는 원본 SHA-256, 행/기업 수, 컬럼 목록, 통화/FS 분포, 누락·비정상 금액 수, 중복/충돌 및 계정 커버리지를 기록한다. Parquet 메타데이터와 보고서의 해시·행 수가 일치해야 준비 완료로 처리한다. 데이터 갱신은 범위 밖이다.
+원본은 저장소 루트 `data/raw/dart_financials_2025_all.csv`이며 읽기 전용이다. 경로는 `config.py`의 저장소 루트 기준으로 해석한다. UTF-8-sig, `dtype=str, keep_default_na=False`로 로드하고 2절의 21개 컬럼, 2025/11011, 기업당 단일 공시·FS·통화 및 정확한 통화 코드 KRW/USD/CNY/JPY를 검증한다. 누락·공백·소문자·지원 외 코드 및 공백을 붙인 코드는 보정하지 않고 거부한다. 불일치 시 ETL을 실패 처리한다. 1부터 시작하는 CSV 데이터 레코드 순번(헤더 제외)을 `source_row_id`로 부여한다. 원본 문자열을 보존하고 금액은 정규화 시 Decimal로 파싱한다. 빈값과 잘못된 숫자를 구분하며 float 변환을 금지한다. `etl.py`는 SQLite 초기 구축 및 `quality_report.json` 생성을 담당한다. 원본 21개 TEXT 컬럼 + dataset_id/source_row_id를 보존한다. 임시 DB를 검증 후 교체하고 보고서 불일치 시 준비 실패 처리한다. 품질 보고서에는 원본 SHA-256, 행/기업 수, 컬럼 목록, 통화/FS 분포, 누락·비정상 금액 수, 중복/충돌 및 계정 커버리지를 기록한다. DB datasets 메타데이터/실제 행 수와 품질 보고서 해시·행 수가 일치해야 준비 완료로 처리한다. 재무 데이터 갱신·다년도 분석은 이번 범위 밖이다. KRX 상장 목록만 독립 갱신한다. 상세는 [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
 
 | 내부 키 | 재무제표 | 정확한 account_id |
 |---|---|---|
@@ -208,11 +208,11 @@ B는 해시, 품질 보고서 및 계정/근거 검증(T01/T04)을 기록한다.
 | 전기/전전기 기수 | 같은 보고서의 슬롯이며 실제 달력연도 단정 금지. 명확한 연속 기수 검증이 안 되면 성장률/ROE/추세 계산 제한 |
 | 복수 실패 | UNAVAILABLE_PERIOD(전전기 성장/ROE) → MISSING_ACCOUNT → INVALID_AMOUNT → AMBIGUOUS_ACCOUNT → PERIOD_MISMATCH → MISSING_AMOUNT → INVALID_DENOMINATOR. 원인 모두 warnings에 남김. 계정 자체 판정은 7절 순서 |
 | 유효 숫자 | `Decimal` 파싱 전 원문 보존. 부호·소수점이 있는 고정소수 표기만 허용, 빈값은 결측. NaN/Infinity/지수/쉼표는 INVALID_AMOUNT. 내부 연산 localcontext(prec=50); 원본 숫자는 반올림하지 않는다. 최대 128자 wire 표현 불가 값은 품질 경고 및 INVALID_AMOUNT 처리 |
-| Parquet | 원본 21컬럼 문자열 및 source_row_id 정수 저장, 금액은 원본 문자열 유지 후 repository에서 Decimal 파싱. Decimal128/256 저장으로 자동 변환하지 않아 저장 정밀도와 계산 50자리를 혼동하지 않는다. 품질 보고서에 저장 방식과 원본 해시 기록 |
+| SQLite | 원본 21컬럼 TEXT 및 dataset_id/source_row_id INTEGER 저장, 금액 원문 유지 후 repository에서 Decimal 파싱. REAL/float 변환 금지. 품질 보고서에 저장 방식과 원본 해시 기록 |
 | 금액 단위 | CSV에 스케일 컬럼 없음. v7.2 기본 통화 단위 ×1 가정 적용(아래 표본 근거). B는 원문 문자열/Decimal 유지, C는 같은 통화·단위 가정 내에서 계산, D는 원본 정밀도 및 통화 전달, A는 표시/입력 변환만 수행. `UNIT_SCALE_UNVERIFIED`를 유지한다. 단위 불일치가 확인되면 ETL을 실패 처리하고 기준 재합의; 추측 배율이나 환율을 적용하지 않는다. |
 
-Evidence ID 재현: `json.dumps([dataset_sha256, sj_div, period, sorted(source_row_ids)], ensure_ascii=False, separators=(',', ':')).encode('utf-8')`의 SHA-256 소문자 64자리 hex. 행 ID는 양의 정수, 중복 제거 후 오름차순. 동일 snapshot의 동일 원본 후보 묶음은 동일 ID. mock의 기존 합성 ID는 이 규칙의 실제 해시라고 주장하지 않는다. `financials.parquet`과 `quality_report.json` 교체 후 로드시 해시와 행 수를 대조하여 두 파일의 부분 교체를 감지한다. Day 1 원본 CSV의 해시 및 기본 데이터 검증을 완료하였다.
-Evidence 생성 및 Parquet 저장 정책은 구현 후 테스트한다.
+Evidence ID 재현: `json.dumps([dataset_sha256, sj_div, period, sorted(source_row_ids)], ensure_ascii=False, separators=(',', ':')).encode('utf-8')`의 SHA-256 소문자 64자리 hex. 행 ID는 양의 정수, 중복 제거 후 오름차순. 동일 snapshot의 동일 원본 후보 묶음은 동일 ID. mock의 기존 합성 ID는 이 규칙의 실제 해시라고 주장하지 않는다. `finsight.db`와 `quality_report.json` 로드시 datasets 해시·행 수와 실제 행 수를 대조하여 부분 교체를 감지한다. KRX 갱신은 DART 원본 해시·원본 행 ID 및 동일 근거 ID를 바꾸지 않는다. Day 1 원본 CSV의 해시 및 기본 데이터 검증을 완료하였다.
+Evidence 생성 및 SQLite 저장 정책은 구현 후 테스트한다.
 
 ### 금액·통화 정책 (v7.2, 기준 원본 SHA-256 고정)
 
@@ -235,10 +235,13 @@ Evidence 생성 및 Parquet 저장 정책은 구현 후 테스트한다.
 
 공시의 백만원·천 달러 표기 배율은 대조에만 사용한다. CSV 숫자는 이미 대조 결과와 일치하므로 다시 곱하지 않는다. 해당 출처는 매출 규모와 스케일을 확인하기 위한 것이며 원본 전체의 공시 접수번호와 정정 이력을 검증한 것이 아니다.
 
-- B: Parquet 원문 문자열 저장, Repository에서 Decimal 또는 None 및 통화 반환. `quality_report.json`에 통화별 분포, 정책 `base_currency_assumed`, 배율 1, 원본 해시, 5개 매출 표본 검증과 전수 미검증 사실을 기록한다. `AccountBundle.warnings`에 `UNIT_SCALE_UNVERIFIED` 포함. 원본 해시가 바뀌면 표본 근거 재검토. 확인된 스케일 불일치는 ETL 실패; 단순한 통화 코드 검사만으로 스케일을 판정하지 않는다.
+- B: SQLite 원문 문자열 저장, Repository에서 Decimal 또는 None 및 통화 반환. `quality_report.json`에 통화별 분포, 정책 `base_currency_assumed`, 배율 1, 원본 해시, 5개 매출 표본 검증과 전수 미검증 사실을 기록한다. `AccountBundle.warnings`에 `UNIT_SCALE_UNVERIFIED` 포함. 원본 해시가 바뀌면 표본 근거 재검토. 확인된 스케일 불일치는 ETL 실패; 단순한 통화 코드 검사만으로 스케일을 판정하지 않는다.
 - C: 동일 통화·FS·보고연도·보고서 코드 정책 유지. 금액 필터/정렬/차이 및 지표 계산은 원문 Decimal 값(×1 가정). 비율 `%`, 비율 차이 `pp`; 통화 간 환율 환산·통합 비교 금지. 단위 가정을 분석에서 확정 사실로 기술하지 않는다.
 - D: 기존 wire 형식 유지. SearchResult(빈 결과 포함), DetailResult, CompareResult, 유효 분석(AnalysisResult.mode != unavailable), 해당 패널을 가진 AgentResponse에 `UNIT_SCALE_UNVERIFIED`를 필수 전파. 중첩 결과도 각자의 경고 유지. unavailable 단독/재질문/미지원/오류 및 warnings 필드가 없는 Evidence·Health는 예외. Evidence에는 기업 통화와 원문 숫자 보존.
 - A: 원/달러/위안/엔 및 선택적 만·억·조 표시만 허용. 필터 입력은 같은 통화의 기본 단위 문자열로 정확히 변환한다. 가정 안내는 “기본 통화 단위 적용(표본 검증, 전체 단위 미확인)”으로 표시. 표시 반올림을 계산이나 필터에 재사용하지 않는다.
 
 ### 초기 목록 (v7)
 검색 요청 `{}`의 정규 조건은 기본 KRW, fs_div=null, 당기, filters/trends=[], 매출 내림차순, page=1, page_size=20이다. 기본 통화 범위 내에서 재무값 결측만으로 기업을 누락하지 않으며 null 정렬은 마지막, 동률은 corp_code 오름차순이다. 평균은 전체 통과 집합의 유효 지표 기준이다.
+
+## 12. v7.3 SQLite 및 KRX 상장 대상
+원천 통계(2,791기업/502,819행)는 필터 전 수치로 유지한다. KRX API 2026-12-04와 홈페이지 2026-12-07의 코스피·코스닥 종목코드는 동일하며, 원천과 exact code 매칭 시 2,602기업/472,900행이 조회 후보이다. 189기업은 제외(코넥스 13, 전체 KRX 목록 미존재 176); 원본은 삭제하지 않는다. KRX에만 있는 170종목은 재무 기업을 임의 생성하지 않는다. 숫자와 대문자 6자리 코드로 비교하며 이름 유사도 조인은 금지한다. 수치는 스냅샷 관측값이며 하드코딩하지 않는다. ERD·12개 KRX 필드·갱신·스키마 및 구현 명령은 [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md)를 따른다.

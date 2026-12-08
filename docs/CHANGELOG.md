@@ -1,6 +1,28 @@
 # CHANGELOG | 설계 개편 이력 및 검증
 
-v7.2 · 2026-12-07 · A 책임 / 전원 검토
+v7.3 · 2026-12-07 · A 책임 / 전원 검토
+
+## v7.3 (2026-12-07) — SQLite 및 현재 상장기업 필터링
+- 기준: 사용자 제공 v7.2 설계 ZIP. 실제 앱 파일은 원본 ZIP에 없음; 팀 dev 코드와의 병합/실제 구현은 별도.
+- SQLite 5개 테이블 + 1 View, 원본 21 TEXT 컬럼 및 전체 행 보존. KRX 코스피·코스닥 seed/API 12개 필드와 exact stock code 매칭. 자동 스케줄러 없음; 시작 시 KST 하루 1회 성공 갱신, 서버 중지 후 수동 갱신/재시작. 기존 정상 목록 유지 정책. KRX_API_KEY는 서버 기동 및 수동 갱신 필수로 수정(미설정·공백 시 설정 오류로 중단); 최초 CSV 기반 DB 구축은 키 불필요. API/갱신 실패 시 마지막 정상 목록 유지.
+- 기존 7개 HTTP API/38 wire 스키마/46 시나리오/공통 모델 및 Protocol 그대로. 9계정·6지표·3기간·금액 단위 정책 유지. 다년도·업종·테마·주가 도입 미정.
+- B 중심 구현; D는 필수 KRX_API_KEY 설정 검증/기동 함수 호출, C/A는 기존 계약 및 회귀 확인. 건강 상태/검색 대상 수는 통화 필터 전 상장 매칭 기업 수.
+- DB 명세·실행 가능한 참조 DDL/CSV 검증 스크립트 추가. 원본 CSV/DB/키/실제 앱 미포함. 참조 결과는 아래 v7.3 검증 기록 참조.
+
+### v7.3 실행 검증 (참조 패키지)
+
+| 시험 | 결과 |
+|---|---|
+| `docs/db/verify_db.py` 실제 원본/API seed | PASS: 원본 SHA-256 일치, 502,819행·2,791기업, KRX 2,772종목, 2,602기업·472,900행 매칭, 미매칭 170종목 |
+| SQLite 참조 DDL | PASS: foreign_key_check, integrity_check, 예외 시 갱신 rollback |
+| 홈페이지 CSV와 API 목록 | PASS: 코스피/코스닥 2,772개 종목코드 집합 일치, DART 제외 189개(코넥스 13/전체 목록 미존재 176) |
+| `validate_contract.py` | PASS: 7 endpoint, 38 schema, 81 evidence, 1,794 정적 검사 |
+| `validate_responses.py` | PASS: 46 시나리오, 33 조합, 2,516 정적 검사 |
+| `validate_negative.py`, `validate_currency.py` | PASS: 32 변이, 3 통화 fixture |
+| `internal_flow_example.py` | PASS: 기존 내부 전달 계약 합성 예제 |
+| 실제 앱/운영 DB/운영 갱신 및 E2E | 미실행: 팀 소스 미포함, KRX 키 미사용; 휴장일·최신 데이터 제공 시각 및 급변 검증 기준은 B/D 구현 전 확인 필요 |
+
+계약/fixture/참조 코드(기존 `docs/contracts` 전체)는 v7.2와 동일하다. 과거 이력의 Parquet 및 B 코드 포함 설명은 해당 버전의 기록이며 이번 ZIP의 구성 설명이 아니다.
 
 ## v7.2 (2026-12-07) — 통화·금액 단위 및 예외 처리 보강
 

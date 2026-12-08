@@ -1,6 +1,6 @@
 # SDS | 시스템·구현 설계
 
-v7.2 · 2026-12-07 · D 작성 / B·C 검토 / A 승인
+v7.3 · 2026-12-07 · D 작성 / B·C 검토 / A 승인
 
 ## 1. 시스템 아키텍처
 ```text
@@ -11,11 +11,11 @@ FastAPI (D): 경로, 입력 검증, 오류 변환, 의존성 주입
   ├─ 분석 → FinanceService (C) → ReportGenerator (C)
   └─ AgentService (D) → 질문 계획 → 허용 도구 → FinanceService (C)
                                           └─ ReportGenerator (C)
-FinanceService → DataRepository (B) → Parquet / 메모리 인덱스
-                                          ↑ ETL ← 원본 CSV
+FinanceService → DataRepository (B) → SQLite / 메모리 인덱스
+                                          ↑ ETL ← DART CSV + KRX seed/API
 ReportGenerator / 질문 계획 → 공용 LLM 클라이언트 (C)
 ```
-수동 탐색·상세·비교는 LLM을 호출하지 않는다. D는 공통 모델과 API를 관리한다. 의존 방향은 `api → agent/finance/data/llm → core`, `agent → finance/llm`, `finance → data`, `llm → core`, `data → core`이다. 역방향 import 금지. FastAPI lifespan에서 Parquet와 화면 검색 인덱스를 한 번 로드한다. MVP는 단일 worker, 동기 route로 구현한다. 기동 시 데이터 검증 실패 상태를 저장하여 `/health` 및 데이터 경로에서 503을 반환하며, 프로세스 재시작으로 복구한다. 원본 CSV를 요청마다 읽지 않는다.
+수동 탐색·상세·비교는 LLM을 호출하지 않는다. D는 공통 모델과 API를 관리한다. 의존 방향은 `api → agent/finance/data/llm → core`, `agent → finance/llm`, `finance → data`, `llm → core`, `data → core`이다. 역방향 import 금지. FastAPI lifespan에서 B의 `prepare_repository(data_root, krx_api_key)`로 SQLite 검증 및 KRX 갱신을 수행한 후 화면 검색 인덱스를 한 번 구축한다. MVP는 단일 worker, 동기 route로 구현한다. 기동 시 데이터 검증 실패 상태를 저장하여 `/health` 및 데이터 경로에서 503을 반환하며, 프로세스 재시작으로 복구한다. 원본 CSV를 요청마다 읽지 않는다.
 
 ## 2. 데이터 및 계산 모듈
 B의 원본 처리와 C의 계산 규칙은 [02_DATA_SPEC.md](02_DATA_SPEC.md)에서 단일 관리한다. B는 AccountBundle과 Evidence를 생성하고 C는 상세/검색/비교 및 분석을 조립한다. D는 HTTP 경계에서 wire 스키마로 직렬화한다.
@@ -29,7 +29,7 @@ B의 원본 처리와 C의 계산 규칙은 [02_DATA_SPEC.md](02_DATA_SPEC.md)�
 | B | repository.py `resolve(query: str)` | list[CompanyRef], 코드 정확 일치 우선, 이름 정확 일치 후 부분 일치, 충돌 시 다중 후보 |
 | B | repository.py `get_company(corp_code: str)` | CompanyRef / COMPANY_NOT_FOUND |
 | B | repository.py `get_accounts(corp_code: str)` | AccountBundle / COMPANY_NOT_FOUND |
-| B | repository.py `list_companies()` | list[CompanyRef], corp_code 순서 |
+| B | repository.py `list_companies()` | list[CompanyRef], 상장 매칭 기업만, corp_code 순서 |
 | B | repository.py `get_evidence(evidence_id: str)` | Evidence / EVIDENCE_NOT_FOUND |
 | C | finance/service.py `detail(corp_code: str)` | DetailResult, 내부 값 직렬화는 경계에서 수행 |
 | C | finance/screening.py `build_index(repository)` | ScreenIndex, 시작 시 1회 생성 |
@@ -40,7 +40,7 @@ B의 원본 처리와 C의 계산 규칙은 [02_DATA_SPEC.md](02_DATA_SPEC.md)�
 | D | agent/tools.py `execute(plan, deadline)` | 허용된 search/detail/compare/analyze 결과 |
 | D | agent/service.py `run(request: AgentRequest)` | AgentResponse |
 
-`deps.py`에서 repository, finance 및 generator를 주입한다. 테스트는 fake 객체로 교체한다. Pydantic 요청 extra=forbid, 응답 스키마 역시 명시적 모델로 직렬화. 도메인 오류는 main.py에서 04_API_SPEC.md의 오류 envelope로 변환한다. 설정은 `DATA_ROOT`, `LLM_API_KEY`, `LLM_MODEL`, `FRONTEND_ORIGIN` 환경변수(기본 데이터 경로는 저장소 data)로 관리한다. SDK 공급자 및 버전은 Day1 확정한다.
+`deps.py`에서 repository, finance 및 generator를 주입한다. 테스트는 fake 객체로 교체한다. Pydantic 요청 extra=forbid, 응답 스키마 역시 명시적 모델로 직렬화. 도메인 오류는 main.py에서 04_API_SPEC.md의 오류 envelope로 변환한다. 설정은 `DATA_ROOT`, `LLM_API_KEY`, `LLM_MODEL`, `FRONTEND_ORIGIN`, `KRX_API_KEY`(서버 기동·수동 갱신 필수) 환경변수(기본 데이터 경로는 저장소 data)로 관리한다. `KRX_API_KEY` 미설정·공백은 설정 오류로 기동 또는 수동 갱신을 중단한다(당일 성공 이력과 무관). 최초 CSV 기반 DB 구축에는 키가 필요하지 않다. SDK 공급자 및 버전은 Day1 확정한다.
 
 ## 4. Agent 및 LLM 설계 (C/D)
 ```text
@@ -165,14 +165,14 @@ v7.1 참조 코드에 SDS의 run 반환형인 내부 AgentResponse를 추가했�
 
 | 구성 | 생성/보관 | 호출자 |
 |---|---|---|
-| DataRepository | B의 `ParquetRepository(data_root)`; 시작 시 1회 로드, 불변 데이터 | C/D |
+| DataRepository | B의 `SQLiteRepository(data_root)`; 준비 함수로 생성, 프로세스 기동 동안 불변 조회 집합 | C/D |
 | ScreenIndex | C의 `build_index(repository) -> ScreenIndex`; 회사코드 순서의 사전 계산 DetailResult | C |
 | FinanceService | C의 `DefaultFinanceService(repository, index)`; detail/screen/compare 공용 진입점 | D |
 | ReportGenerator | C의 `DefaultReportGenerator(llm_client)`; AnalysisFacts만 받음 | D |
 | LLMClient | C의 SDK 어댑터 `complete_json(messages, schema, deadline)`; timeout/invalid output은 내부 예외 | C/D |
 | AgentService | D의 `AgentService(repository, finance, generator, planner)`; 요청별 독립 실행 문맥 | FastAPI route |
 
-`main.py` lifespan에서 repository→index→finance→generator→agent 순서로 조립하고 `app.state`에 보관한다. `api/deps.py`는 해당 객체를 반환하며 테스트에서는 dependency override로 fake를 주입한다. 준비 실패 시 도메인 DATA_NOT_READY. 내부 서비스에서 HTTPException을 발생시키지 않는다. 성공 모델은 Pydantic response_model로, 오류는 공통 오류 handler로 반환한다. C의 LLMClient 예외는 timeout/invalid output/provider failure를 구분하고 D/C가 fallback으로 변환한다. `deadline`은 `time.monotonic()+45`의 절대값이며 재시도 1회 예산은 요청 단위에서 공유한다. 금액 정밀도와 의미 검증은 DATA SPEC 및 API SPEC에 따른다. B의 반환 배율은 ×1이며 C/D는 동일 통화 기본 단위 가정을 유지한다. D는 단위 가정 경고를 상위 응답까지 전파하고 A는 표시/입력 스케일만 변환한다. 실제 저장 방식 Parquet 및 공통 인터페이스는 변경하지 않는다. D는 내부 Value·Average·Difference를 HTTP 모델로 변환할 때 금액은 format(decimal, "f"), 비율/pp는 localcontext(prec=50)에서 0.01 ROUND_HALF_UP으로 직렬화한다. 음의 0은 0으로 정규화하며 비율의 2자리 형식을 유지한다.
+`main.py` lifespan에서 prepare_repository(KRX 갱신 포함)→index→finance→generator→agent 순서로 조립하고 `app.state`에 보관한다. `api/deps.py`는 해당 객체를 반환하며 테스트에서는 dependency override로 fake를 주입한다. 필수 KRX 키 미설정·공백은 기동 중단; DB/스냅샷 준비 실패 시 도메인 DATA_NOT_READY. 내부 서비스에서 HTTPException을 발생시키지 않는다. 성공 모델은 Pydantic response_model로, 오류는 공통 오류 handler로 반환한다. C의 LLMClient 예외는 timeout/invalid output/provider failure를 구분하고 D/C가 fallback으로 변환한다. `deadline`은 `time.monotonic()+45`의 절대값이며 재시도 1회 예산은 요청 단위에서 공유한다. 금액 정밀도와 의미 검증은 DATA SPEC 및 API SPEC에 따른다. B의 반환 배율은 ×1이며 C/D는 동일 통화 기본 단위 가정을 유지한다. D는 단위 가정 경고를 상위 응답까지 전파하고 A는 표시/입력 스케일만 변환한다. 저장 방식은 SQLite로 변경하되 공통 인터페이스는 유지한다. D는 내부 Value·Average·Difference를 HTTP 모델로 변환할 때 금액은 format(decimal, "f"), 비율/pp는 localcontext(prec=50)에서 0.01 ROUND_HALF_UP으로 직렬화한다. 음의 0은 0으로 정규화하며 비율의 2자리 형식을 유지한다.
 
 ### QueryPlan 검증 (D)
 READY에서 SEARCH는 기본값이 적용된 search_request 필수·corp_codes 비움, DETAIL은 1개, COMPARE는 2~5개, ANALYZE는 1~5개 코드·search_request null. SEARCH의 period는 search_request.period와 동일. 기타 intent도 period는 유효 슬롯. ANALYZE는 needs_analysis=true, SEARCH/DETAIL/COMPARE는 질문에 분석 요청이 있을 때만 true. READY의 기업 코드는 repository로 존재 확인하며 중복 금지. 미지원/재질문은 search_request=null, corp_codes 빈 tuple, needs_analysis=false, 이유 message 필수. LLM 계획의 문자열 기업명은 resolve 후 코드로 교체한다. exact corp_code/stock_code는 우선, 둘의 충돌 및 이름 후보 복수는 재질문. 전체 이름 exact가 유일하면 사용, 그 외 부분 일치 1개만 허용한다. 이름 일치 0개는 재질문. 숫자/기업/기간이 모호하면 자동 추정하지 않는다.
@@ -221,6 +221,9 @@ const client = createClient(validate, '', fetcher);
 `contract`, `manifest`, `fixtures`는 JSON import, selectedScenarios는 path_template→scenario ID 매핑이다. Mock은 POST 요청의 검색 계산을 재현하지 않는 고정 시나리오용이며 비교/분석 요청 대상은 fixture와 맞춰 사용한다. 상세는 fixture 기업별, 근거는 ID별 조회한다. 미등록 ID는 404, 비정상 형식은 422. 강제 실패 scenario는 테스트에서 선택한다. A는 응답 일치 및 mock/real 모드 시험을 수행한다. D는 [semantic_rules.py](contracts/semantic_rules.py)의 업무 검증을 요청 Pydantic model_validator/응답 조립 검사에 적용하고 실패한 응답은 INTERNAL_ERROR로 변환한다. JSON Schema의 lookahead 정규식은 Pydantic 기본 Rust regex에 그대로 넣지 말고 Python `re.fullmatch` field validator 및 schema override로 일치시킨다.
 
 ## 초기 화면 기업 목록 연결 (v7)
-`ExplorePage.tsx` → `api/client.ts`의 `search({})` → `app/api/companies.py`의 POST route → `SearchRequest` 기본값 검증 → C의 `finance/screening.py`/ScreenIndex → `SearchResult` → `FinanceTable.tsx`. B의 repository는 전체 기업 인덱스를 제공한다. D는 lifespan 준비 전 503, 준비 후 필터 없는 검색의 200을 반환한다. C는 KRW 범위 내 결측 기업도 포함, 전체 집합 평균, 안정 정렬 및 20개 페이지를 적용한다. LLM 준비 여부와 무관하다. 초기 목록/필터 검색은 같은 7개 API 중 하나를 재사용한다.
+`ExplorePage.tsx` → `api/client.ts`의 `search({})` → `app/api/companies.py`의 POST route → `SearchRequest` 기본값 검증 → C의 `finance/screening.py`/ScreenIndex → `SearchResult` → `FinanceTable.tsx`. B의 repository는 KRX와 매칭된 상장기업 집합만 제공한다. D는 lifespan 준비 전 503, 준비 후 필터 없는 검색의 200을 반환한다. C는 KRW 범위 내 결측 기업도 포함, 전체 집합 평균, 안정 정렬 및 20개 페이지를 적용한다. LLM 준비 여부와 무관하다. 초기 목록/필터 검색은 같은 7개 API 중 하나를 재사용한다.
 
 A는 최초 진입과 초기화에 `client.search({})`를 사용한다. Mock은 기본 조건을 인식해 `search_initial_response`를 반환한다. 기존 필터 검색 fixture와 별개이며 Mock은 실제 계산 엔진이 아니다. 실제 요청 취소 및 상태 연결은 useApi/ExplorePage에서 구현한다.
+
+## v7.3 데이터 초기화 및 갱신 연결
+B의 `backend/app/data/repository.py`에서 `prepare_repository(data_root: str | Path, krx_api_key: str) -> SQLiteRepository`를 제공한다(구체 구현 생성 함수이며 공통 Protocol 변경 아님). DB는 별도 초기화 명령으로 미리 생성한다. 함수가 DB 및 스냅샷을 검증하고 오늘 성공 이력이 없으면 갱신을 시도한 후 일관된 Repository를 반환한다. D는 이 함수만 호출하고 기존 인덱스/서비스 조립 유지. 미설정·공백 키는 설정 오류로 기동을 중단한다. 키가 설정된 상태에서 외부 API/갱신 실패가 발생하면 유효한 seed 또는 마지막 정상 목록으로 준비 가능. 기존 정상 스냅샷이 없거나 DB 검증 실패 시 DATA_NOT_READY. 운영 중 갱신 금지: 수동 갱신 전 서버 중지, 완료 후 재시작(별도 인덱스 무효화 불필요). `dataset_hash`는 기존 DART 원본 해시, `company_count`와 `universe_count`는 상장 매칭 기업 수(통화 필터 전). API/Agent/화면 스키마 변경 없음. KRX 기준일·갱신 오류는 관리 로그/DB에 기록하며 신규 HTTP 필드 없음. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).

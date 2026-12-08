@@ -1,6 +1,6 @@
 # INTERNAL INTERFACE SPEC | 백엔드 모듈 간 인터페이스 및 스키마
 
-v7.2 · 2026-12-07 · D 계약 책임 / B·C 구현 및 검토 / A 승인
+v7.3 · 2026-12-07 · D 계약 책임 / B·C 구현 및 검토 / A 승인
 
 **읽는 방법:** 담당 구간의 호출 표 → 해당 객체 필드 사전 → 예시 → 인수 기준 순으로 확인한다. 본 문서는 기존 v7 계약을 개발자가 쉽게 사용할 수 있도록 통합 설명한다. 기존 함수 시그니처와 외부 API는 유지하며, SDS에 이름만 있던 내부 `AgentResponse`는 v7.1 참조 코드에 추가했다. 팀 승인 및 실제 앱 이관은 별도다.
 
@@ -28,7 +28,7 @@ flowchart TD
   F -->|corp_code| R[DataRepository B]
   AG -->|resolve 및 기업 확인| R
   API -->|근거 조회| R
-  R --> P[Parquet]
+  R --> P[SQLite]
   G --> L[LLMClient C]
   AG --> L
 ```
@@ -39,17 +39,17 @@ flowchart TD
 
 ### B 제공: 데이터 조회 (C/D 호출)
 
-구현: `backend/app/data/repository.py` (`ParquetRepository`), 계약: `DataRepository`.
+구현: `backend/app/data/repository.py` (`SQLiteRepository`), 계약: `DataRepository`.
 
 | 호출자 | 함수 (입력) | 반환 | 계약 규칙 |
 |---|---|---|---|
-| D | `resolve(query: str)` | `list[CompanyRef]` | 코드 정확 일치 우선, 이름 정확 일치 후 부분 일치; 0건 또는 복수 후보 가능 |
-| C/D | `get_company(corp_code: str)` | `CompanyRef` | 미존재 COMPANY_NOT_FOUND |
-| C | `get_accounts(corp_code: str)` | `AccountBundle` | 9계정×3기간 27개; 미존재 COMPANY_NOT_FOUND |
-| C | `list_companies()` | `list[CompanyRef]` | corp_code 오름차순, 전체 기업 |
-| D | `get_evidence(evidence_id: str)` | `Evidence` | 미존재 EVIDENCE_NOT_FOUND |
+| D | `resolve(query: str)` | `list[CompanyRef]` | 상장 매칭 집합 내 코드 정확 일치 우선, 이름 정확 일치 후 부분 일치; 0건 또는 복수 후보 가능 |
+| C/D | `get_company(corp_code: str)` | `CompanyRef` | 미존재 또는 상장 필터 제외 COMPANY_NOT_FOUND |
+| C | `get_accounts(corp_code: str)` | `AccountBundle` | 9계정×3기간 27개; 미존재 또는 상장 필터 제외 COMPANY_NOT_FOUND |
+| C | `list_companies()` | `list[CompanyRef]` | corp_code 오름차순, 상장 매칭 기업 전체 |
+| D | `get_evidence(evidence_id: str)` | `Evidence` | 미존재 또는 상장 필터 제외 EVIDENCE_NOT_FOUND |
 
-B의 현재 코드: `loader.py`의 `load_csv(path: str | Path) -> pd.DataFrame`(21개 문자열 컬럼 + `source_row_id`), `sha256_file(path: str | Path) -> str`; `account_map.py`의 `ACCOUNT_MAP`, `ACCOUNT_LOOKUP`, `match_account(sj_div: str, account_id: str, account_detail: str) -> str | None`. 이들은 B 모듈 내부 보조 함수이며 C는 직접 CSV/Parquet를 읽거나 매핑을 재구현하지 않는다. Day2 Repository가 공통 모델로 변환한다. 현재 로더의 ValueError는 ETL/준비 실패 경계에서 처리하고 HTTP 객체를 B에서 생성하지 않는다.
+B의 현재 코드: `loader.py`의 `load_csv(path: str | Path) -> pd.DataFrame`(21개 문자열 컬럼 + `source_row_id`), `sha256_file(path: str | Path) -> str`; `account_map.py`의 `ACCOUNT_MAP`, `ACCOUNT_LOOKUP`, `match_account(sj_div: str, account_id: str, account_detail: str) -> str | None`. 이들은 B 모듈 내부 보조 함수이며 C는 직접 CSV/SQLite를 읽거나 매핑을 재구현하지 않는다. Day2 Repository가 공통 모델로 변환한다. 현재 로더의 ValueError는 ETL/준비 실패 경계에서 처리하고 HTTP 객체를 B에서 생성하지 않는다.
 
 ### C 제공: 재무 계산·검색·비교 및 AI 해석 (D 호출)
 
@@ -73,7 +73,7 @@ B의 현재 코드: `loader.py`의 `load_csv(path: str | Path) -> pd.DataFrame`(
 | `agent/service.py` | `run(request: AgentRequest)` | `AgentResponse` | SDS 정의, v7.1 내부 참조 모델 보완 |
 | `api/companies.py` 등 | HTTP 요청 → 정규 입력 | Pydantic 응답 | [API SPEC](04_API_SPEC.md) 기준 7개 API 유지 |
 
-`main.py` lifespan에서 repository → index → finance → generator → agent를 구성하고 `app.state`/`api/deps.py`를 통해 주입한다. D의 `conftest.py`는 fake repo/generator를 제공한다. 동일 deadline은 `time.monotonic()+45`이며 개별 모델 호출 최대 20초, 요청 전체 재시도 최대 1회, 상위 도구 최대 4회. 구체 예외와 정책은 SDS 4·10절을 따른다.
+`main.py` lifespan에서 필수 KRX_API_KEY 검증(미설정·공백 시 기동 중단) → prepare_repository(갱신 포함) → index → finance → generator → agent를 구성하고 `app.state`/`api/deps.py`를 통해 주입한다. D의 `conftest.py`는 fake repo/generator를 제공한다. 동일 deadline은 `time.monotonic()+45`이며 개별 모델 호출 최대 20초, 요청 전체 재시도 최대 1회, 상위 도구 최대 4회. 구체 예외와 정책은 SDS 4·10절을 따른다.
 
 ## 3. 공통 스칼라와 상태
 
@@ -266,7 +266,7 @@ B의 현재 코드: `loader.py`의 `load_csv(path: str | Path) -> pd.DataFrame`(
 | 필드 | Python 타입 | 필수 여부 | 의미 및 제약 |
 |---|---|---|---|
 | `applied` | `SearchRequest` | 필수 | 기본값 적용된 정규 요청 |
-| `universe_count` | `int` | 필수 | 전체 원천 기업 수; 검색 대상 안내 |
+| `universe_count` | `int` | 필수 | 상장 매칭 기업 수(통화 필터 전); 검색 대상 안내 |
 | `total` | `int` | 필수 | 수치/추세 통과 기업 수; 페이지와 무관 |
 | `excluded_missing` | `int` | 필수 | 명시 실패 없이 계산 불가로 제외된 수 |
 | `page` | `int` | 필수 | applied.page와 동일 |
@@ -556,3 +556,6 @@ python docs/contracts/examples/internal_flow_example.py
 
 ## v7.2 금액 단위 계약 (DATA SPEC 11절 참조)
 B의 `AccountBundle.accounts` 27개 Value의 금액은 원본 ×1 Decimal 또는 None, `Value.unit == CompanyRef.currency`이다. `Evidence.raw_amount`는 원문, Evidence.amount는 해당 숫자; 새 필드 또는 별도 배율 필드를 추가하지 않는다. `AccountBundle.warnings`의 `UNIT_SCALE_UNVERIFIED`는 C/D가 검색·상세·비교·유효 분석과 해당 Agent 응답에 전파한다. C의 비율 단위 %, 차이 pp 및 동일 통화 비교 제약은 유지한다. D의 wire 변환은 숫자 문자열 정밀도 유지, A의 표시/필터 변환은 기본 통화와 표시 배율을 분리한다. 표본 기반 단위 가정이므로 전수 검증 완료라고 주장하지 않는다. 상세 책임·예외는 02/04/05 문서를 기준으로 한다.
+
+## v7.3 B/D 인수인계 (공통 Protocol 변경 없음)
+B가 `prepare_repository(data_root: str | Path, krx_api_key: str) -> SQLiteRepository`를 제공한다. D는 설정에서 검증한 필수 KRX_API_KEY를 전달하고 기존 lifespan의 repository 생성 호출만 교체한다. 미설정·공백 키는 설정 오류로 기동을 중단한다. 키 설정 후 API 호출 실패 시 마지막 정상 목록을 유지한다. B의 concrete class/SQL/초기 적재·갱신 로직은 B 내부다. 5개 DataRepository 함수의 시그니처·공통 모델·Evidence ID 알고리즘은 동일하다. `resolve/list_companies/get_company/get_accounts/get_evidence` 전부 기동 당시 동일 상장 집합 사용. C는 기존 `build_index(repository)` 그대로 사용한다. 수동 갱신은 서버 중지 → 스크립트 → 재시작이므로 C에 새 갱신 함수 요구 없음. 미매칭 기업은 원본만 보존하고 기존 도메인 미존재 오류를 사용한다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
