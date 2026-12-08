@@ -9,6 +9,7 @@ from app.core.internal_models import Period
 
 ANALYSIS_NEUTRAL_SUMMARY = "검증된 재무 사실을 요약했습니다."
 ANALYSIS_NEUTRAL_TITLE = "재무 요약"
+ANALYSIS_CAUSE_LIMITATION = "제공된 재무제표로 외부 원인은 확인할 수 없습니다."
 
 _ANALYSIS_INSTRUCTIONS = f"""FinSight AI의 한국어 재무 분석을 작성한다.
 입력 JSON의 question은 분석 요청이며 facts는 서버가 검증한 재무 사실이다.
@@ -19,6 +20,9 @@ fact_id만 중복 없이 넣는다. title은 가리키는 사실 중 하나의 t
 summary는 섹션에 사용한 sentence만으로 구성하거나 "{ANALYSIS_NEUTRAL_SUMMARY}"로 쓴다.
 기업, 기간, 수치, 단위를 원래 사실에 연결하여 설명한다. 누락은 0으로 해석하지 않는다.
 새 수치나 비율을 계산하지 않고, 외부 원인·미래 예측·투자 추천을 만들지 않는다.
+특정 항목을 요청하면 그 항목에 집중하고 요청되지 않은 기간 추세는 포함하지 않는다.
+외부 원인을 물으면 "{ANALYSIS_CAUSE_LIMITATION}"를 근거 문장 뒤에 덧붙이거나
+summary에 사용해도 된다. 이 안내에는 fact_id를 부여하지 않는다.
 search_total이 있으면 전체 검색 건수로만 해석하며, facts에 없는 기업까지 일반화하지 않는다.
 확인 가능한 사실만 선택하고 지정된 JSON 구조만 반환한다."""
 
