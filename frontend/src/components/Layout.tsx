@@ -7,7 +7,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { UNVERIFIED_SCALE_NOTICE } from '../utils/formatters';
 
 /**
- * 상단 내비게이션(시안 A/B/C)과 좌측 딥 네이비 고정 사이드바(시안 D)를 전환 제공하는 앱 레이아웃
+ * 상단 내비게이션(시안 A/B/C)과 AI Agent가 강조된 딥 네이비 사이드바(시안 D)를 제공하는 앱 레이아웃
  */
 
 export type DesignTheme = 'a' | 'b' | 'c' | 'd';
@@ -18,9 +18,9 @@ type LayoutProps = {
 
 const THEME_OPTIONS: Array<{ id: DesignTheme; label: string }> = [
   { id: 'a', label: '시안 A · 핀테크' },
-  { id: 'b', label: '시안 B · 다크' },
-  { id: 'c', label: '시안 C · 미니멀' },
-  { id: 'd', label: '시안 D · 스튜디오' },
+  { id: 'b', label: '시안 B · AI 코파일럿' },
+  { id: 'c', label: '시안 C · AI 커맨드' },
+  { id: 'd', label: '시안 D · AI 스튜디오' },
 ];
 
 /**
@@ -74,13 +74,12 @@ export function Layout({ selectedCount }: LayoutProps) {
     </div>
   );
 
-  // 시안 D: 첨부된 reportstudio 스타일의 좌측 딥 네이비 사이드바 + 우측 밝은 워크스페이스
+  // 시안 D: 기존 스튜디오 스타일(딥 네이비 사이드바)을 유지하면서 AI Agent 메뉴·배지를 강조
   if (theme === 'd') {
     return (
       <div className="flex min-h-screen" style={{ backgroundColor: 'var(--fs-bg-page)', color: 'var(--fs-text-main)' }}>
         <aside className="hidden w-64 shrink-0 flex-col justify-between bg-[#0e1526] p-4 text-slate-200 lg:flex">
           <div className="space-y-6">
-            {/* 좌측 상단 브랜드 헤더 */}
             <div className="flex items-center gap-2.5 px-1 pt-1">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-black text-white">
                 F
@@ -91,20 +90,15 @@ export function Layout({ selectedCount }: LayoutProps) {
               </div>
             </div>
 
-            {/* 워크스페이스 컨텍스트 박스 */}
-            <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3">
-              <div className="flex items-center gap-2.5">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600/30 text-xs font-bold text-indigo-300">
-                  D
-                </span>
-                <div>
-                  <p className="text-xs font-semibold text-white">2025 DART Workspace</p>
-                  <p className="text-[11px] text-slate-400">Financial analysis</p>
-                </div>
+            <div className="rounded-xl border border-indigo-500/30 bg-indigo-950/50 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold tracking-wider text-indigo-300">AI AGENT READY</span>
+                <span className="h-2 w-2 rounded-full bg-indigo-400" />
               </div>
+              <p className="mt-1 text-xs font-semibold text-white">자연어 재무 탐색·비교</p>
+              <p className="mt-0.5 text-[11px] text-slate-400">질문으로 필터와 요약 동시 실행</p>
             </div>
 
-            {/* WORKSPACE 메뉴 */}
             <div className="space-y-1.5">
               <p className="px-2 text-[10px] font-semibold tracking-widest text-slate-500">WORKSPACE</p>
               <nav aria-label="주 메뉴" className="space-y-1">
@@ -136,17 +130,21 @@ export function Layout({ selectedCount }: LayoutProps) {
                   to="/agent"
                   className={({ isActive }) =>
                     `flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                      isActive ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-300 hover:bg-slate-800/70'
+                      isActive
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'border border-indigo-500/30 bg-indigo-950/40 text-indigo-200 hover:bg-indigo-900/50'
                     }`
                   }
                 >
                   <span>AI Agent</span>
+                  <span className="rounded bg-indigo-500/30 px-1.5 py-0.5 text-[10px] font-bold text-indigo-200">
+                    AI
+                  </span>
                 </NavLink>
               </nav>
             </div>
           </div>
 
-          {/* 좌측 하단 API 연결 상태 카드 */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-3 text-xs">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-200">{isMock ? 'Mock 연결' : 'API 연결'}</span>
@@ -158,7 +156,6 @@ export function Layout({ selectedCount }: LayoutProps) {
           </div>
         </aside>
 
-        {/* 우측 상단 브레드크럼 바 + 메인 캔버스 */}
         <div className="flex min-w-0 flex-1 flex-col">
           <header
             className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b px-6 py-3 backdrop-blur-md"
@@ -269,5 +266,5 @@ export function Layout({ selectedCount }: LayoutProps) {
 }
 
 /**
- * 시안 D 선택 시 셸 구조 자체를 좌측 딥 네이비 사이드바 워크스페이스로 전환해 4종 시안 비교 폭을 넓힌 레이아웃
+ * 시안 A를 고정하고 시안 B·C·D는 모두 AI Agent 진입성과 존재감이 돋보이도록 셸을 구성한 레이아웃
  */
