@@ -56,7 +56,7 @@ def calculate_metrics(bundle: AccountBundle) -> tuple[Value, ...]:
     return tuple(results)
 
 
-def _normalized_label(label: str | None) -> int | str | None:
+def normalize_period_label(label: str | None) -> int | str | None:
     """공백을 제거하고 명확한 기수만 숫자로 해석한다."""
     compact = "".join(label.split()) if label else ""
     match = _TERM_LABEL.fullmatch(compact)
@@ -81,7 +81,7 @@ def _derive_metric(
         for account in current
         if account.status != "MISSING_ACCOUNT"
     ]
-    normalized = [_normalized_label(label) for label in labels]
+    normalized = [normalize_period_label(label) for label in labels]
     period_label = None
     if normalized:
         if normalized[0] is None or any(label != normalized[0] for label in normalized):
@@ -89,8 +89,8 @@ def _derive_metric(
         else:
             period_label = labels[0]
     if prior is not None and prior.status != "MISSING_ACCOUNT" and normalized:
-        current_term = _normalized_label(period_label)
-        prior_term = _normalized_label(prior.period_label)
+        current_term = normalize_period_label(period_label)
+        prior_term = normalize_period_label(prior.period_label)
         consecutive = (
             isinstance(current_term, int)
             and isinstance(prior_term, int)
