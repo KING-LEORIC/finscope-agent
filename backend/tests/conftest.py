@@ -10,6 +10,13 @@ from typing import Any, Literal, get_args, get_origin, get_type_hints
 import pytest
 from fastapi.testclient import TestClient
 
+from app.agent.service import AgentService
+from app.api.deps import (
+    get_agent_service,
+    get_finance_service,
+    get_generator,
+    get_repository,
+)
 from app.core.errors import (
     CompanyNotFoundError,
     EvidenceNotFoundError,
@@ -338,13 +345,25 @@ def ready_state() -> ReadyState:
 
 @pytest.fixture
 def app_unready():
-    return create_app()
+    return create_app(run_startup=False)
 
 
 @pytest.fixture
-def app_ready(ready_state: ReadyState):
-    application = create_app()
+def app_ready(
+    ready_state: ReadyState,
+    fake_repository: FakeRepository,
+    fake_finance_service: FakeFinanceService,
+    fake_report_generator: FakeReportGenerator,
+):
+    application = create_app(run_startup=False)
+    agent_service = AgentService(
+        fake_repository, fake_finance_service, fake_report_generator
+    )
     application.dependency_overrides[get_ready_state] = lambda: ready_state
+    application.dependency_overrides[get_repository] = lambda: fake_repository
+    application.dependency_overrides[get_finance_service] = lambda: fake_finance_service
+    application.dependency_overrides[get_generator] = lambda: fake_report_generator
+    application.dependency_overrides[get_agent_service] = lambda: agent_service
     yield application
     application.dependency_overrides.clear()
 
