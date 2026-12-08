@@ -1,4 +1,4 @@
-// 검색 조건 유지, 페이지 전환, 인라인 AI 질의 및 근거 모달 상태 관리 목적
+// 검색 조건 유지, 페이지 전환, 표시 단위 전환 및 근거 모달 상태 관리 목적
 import { useCallback, useEffect, useState } from 'react';
 // 비교 화면 이동, Agent 이동 및 현재 테마 수신 목적
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
@@ -13,11 +13,12 @@ import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { RequestState, type RequestViewKind } from '../components/RequestState';
 import type { DesignTheme } from '../components/Layout';
+import type { DisplayScale } from '../utils/formatters';
 // 계약 타입 참조 목적
 import type { AgentRequest, AgentResponse, MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
- * 시안 A(고정)와 AI Agent 특화 시안 B/C/D를 전환하며 재조회 중에도 기존 표·KPI를 고정 유지하는 탐색 페이지
+ * 시안 A(고정)와 AI Agent 특화 시안 B/C/D, [원문|만|억|조] 표시 단위 전환 및 무깜빡임 재조회를 제공하는 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -38,6 +39,13 @@ const QUICK_PROMPTS = [
   '영업이익률 10% 이상 기업 찾아줘',
   '부채비율이 100% 이하인 기업',
   '삼성전자 수익성 분석해줘',
+];
+
+const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
+  { id: 'base', label: '원문' },
+  { id: 'man', label: '만' },
+  { id: 'eok', label: '억' },
+  { id: 'jo', label: '조' },
 ];
 
 /**
@@ -192,7 +200,7 @@ function CopilotSidePanel({
 }
 
 /**
- * 시안 A(고정) 및 AI Agent 특화 시안 B/C/D를 전환 제공하며 재조회 시 깜빡임을 막는 기업 탐색 페이지
+ * 시안 A~D 전환, [원문|만|억|조] 표시 단위 전환 및 무깜빡임 재조회를 지원하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -202,6 +210,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const [lastRequest, setLastRequest] = useState<SearchRequest>({});
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [agentInput, setAgentInput] = useState('');
+  const [displayScale, setDisplayScale] = useState<DisplayScale>('base');
 
   const { state, lastData, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
@@ -255,16 +264,38 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     runSearch({ ...lastRequest, page: nextPage });
   };
 
-  // 정렬·페이지 이동 등 재조회(loading) 중에는 직전 데이터(lastData)를 유지해 화면 전체 리프레시 깜빡임 방지
   const displayData: SearchResult | null =
     state.kind === 'success' ? state.data : state.kind === 'loading' ? lastData : null;
   const isRefreshing = state.kind === 'loading' && lastData !== null;
   const viewKind: RequestViewKind = displayData ? pageState(displayData) : state.kind;
   const totalPages = displayData ? Math.max(1, Math.ceil(displayData.total / displayData.page_size)) : 1;
 
+  // 금액 표시 단위(원문/만/억/조) 전환 버튼 그룹
+  const scaleToggle = (
+    <div
+      role="group"
+      aria-label="금액 표시 단위 선택"
+      className="flex items-center rounded-lg border p-0.5"
+      style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+    >
+      {SCALE_OPTIONS.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          onClick={() => setDisplayScale(opt.id)}
+          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+            displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
+          }`}
+        >
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <section className="space-y-6">
-      {/* 상단 타이틀 + 선택 기업 비교 CTA */}
+      {/* 상단 타이틀 + 단위 전환 + 선택 기업 비교 CTA */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           {theme === 'd' && (
@@ -286,9 +317,12 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           </p>
         </div>
 
-        <Link to="/compare" className="fs-btn-primary rounded-lg px-4 py-2 text-sm font-semibold shadow-xs">
-          선택 기업 비교 ({selectedCodes.length}/5)
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {scaleToggle}
+          <Link to="/compare" className="fs-btn-primary rounded-lg px-4 py-2 text-sm font-semibold shadow-xs">
+            선택 기업 비교 ({selectedCodes.length}/5)
+          </Link>
+        </div>
       </div>
 
       {/* 시안 A (고정): 참고 이미지 스타일 AI 자연어 검색 히어로 배너 */}
@@ -611,7 +645,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   </div>
                 )}
 
-                {/* 재조회 중에는 기존 표를 유지한 채 투명도만 살짝 낮춰 깜빡임 제거 */}
                 <div className={`relative transition-opacity ${isRefreshing ? 'opacity-60' : 'opacity-100'}`}>
                   {isRefreshing && theme !== 'd' && (
                     <div className="mb-2 flex justify-end">
@@ -625,6 +658,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                     period={displayData.applied.period}
                     selectedCodes={selectedCodes}
                     sort={displayData.applied.sort}
+                    scale={displayScale}
                     onToggleSelect={onToggleSelect}
                     onSortChange={handleSortChange}
                     onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
@@ -659,7 +693,6 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           </RequestState>
         </div>
 
-        {/* 시안 B 전용: 우측 고정 실시간 AI 코파일럿 패널 */}
         {theme === 'b' && (
           <CopilotSidePanel
             selectedCodes={selectedCodes}
@@ -685,5 +718,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
- * 재조회 중 직전 데이터를 유지(lastData)해 정렬·페이지 이동 시 깜빡임을 없애고 4종 시안을 비교 지원하는 탐색 페이지
+ * 실시간 [원문|만|억|조] 표시 단위 전환과 재조회 무깜빡임, 4종 AI 시안 비교를 지원하는 탐색 페이지
  */
