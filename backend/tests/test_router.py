@@ -341,6 +341,28 @@ def test_ratio_question_keeps_explicit_equality_exact(router_repo, empty_ctx):
     ]
 
 
+@pytest.mark.parametrize(
+    ("question", "key", "bounds"),
+    [
+        ("영업 이익율 100프로인 회사를 찾아줘", "operating_margin", [("gte", "99.5"), ("lt", "100.5")]),
+        ("영업이익률 100%이상인 회사 찾아줘", "operating_margin", [("gte", "100")]),
+        ("순 이익율이 5 퍼센트 이하인 회사 찾아줘", "net_margin", [("lte", "5")]),
+    ],
+)
+def test_profit_margin_spellings_preserve_requested_filter(
+    router_repo, empty_ctx, question, key, bounds
+):
+    """비표준 지표 표기도 찾고 반올림 일치와 명시된 비교 연산을 구분한다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent) == ("READY", "SEARCH")
+    assert result.search_request is not None
+    assert result.search_request["filters"] == [
+        {"key": key, "op": op, "value": value} for op, value in bounds
+    ]
+    assert result.search_request["sort"]["key"] == key
+
+
 def test_sds_case_03_and_conditions_and_vague_ref(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
