@@ -17,7 +17,7 @@ import type { DisplayScale } from '../utils/formatters';
 import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
-- 시안 A~D의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 질의를 실행하는 기업 탐색 페이지
+- 시안 A~E의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 새 채팅으로 질의를 실행하는 기업 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -118,11 +118,12 @@ function CopilotSidePanel({
 }
 
 /**
-- 시안 A~D 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
+- 시안 A~E 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
   const theme: DesignTheme = outlet?.theme ?? 'a';
+  const isStudioTheme = theme === 'd' || theme === 'e';
   const navigate = useNavigate();
 
   const [lastRequest, setLastRequest] = useState<SearchRequest>({});
@@ -147,7 +148,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   }, [runSearch]);
 
   /**
-- 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 자동 질의 실행
+- 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 새 채팅으로 자동 질의 실행
    */
   const goToAgentWithQuestion = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
@@ -210,13 +211,13 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     <section className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          {theme === 'd' && (
+          {isStudioTheme && (
             <p className="mb-1 text-[11px] font-semibold tracking-widest text-indigo-500">
               — AI-POWERED DART WORKSPACE
             </p>
           )}
           <h1 className="text-2xl font-extrabold tracking-tight">
-            {theme === 'd' ? (
+            {isStudioTheme ? (
               <>
                 기업 <span className="text-indigo-600">탐색</span> 워크스페이스
               </>
@@ -341,8 +342,8 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         </div>
       )}
 
-      {/* 시안 D: 기존 스튜디오 스타일 유지 + AI Agent 직행 커맨드 바 */}
-      {theme === 'd' && (
+      {/* 시안 D/E: 스튜디오 스타일 유지 + AI Agent 직행 커맨드 바 */}
+      {isStudioTheme && (
         <div className="fs-card space-y-3 border-indigo-200 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -435,7 +436,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           >
             {displayData && (
               <div className="space-y-4">
-                {theme === 'd' ? (
+                {isStudioTheme ? (
                   <div className="space-y-3">
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                       <div
@@ -506,7 +507,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   </>
                 )}
 
-                {theme === 'd' && (
+                {isStudioTheme && (
                   <div className="fs-card flex items-center justify-between px-5 py-3.5">
                     <div>
                       <p className="text-[10px] font-semibold tracking-widest text-slate-400">LIBRARY</p>
@@ -522,7 +523,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                 )}
 
                 <div className={`relative transition-opacity ${isRefreshing ? 'opacity-60' : 'opacity-100'}`}>
-                  {isRefreshing && theme !== 'd' && (
+                  {isRefreshing && !isStudioTheme && (
                     <div className="mb-2 flex justify-end">
                       <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-medium text-indigo-700">
                         목록 업데이트 중...
@@ -589,5 +590,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
-- 탐색 화면에서 AI 질문 시 즉시 /agent로 직행해 일원화된 Agent 경험을 제공하는 탐색 페이지
+- 시안 E까지 확장된 스튜디오 UI와 일원화된 Agent 직행 연결을 제공하는 기업 탐색 페이지
  */
