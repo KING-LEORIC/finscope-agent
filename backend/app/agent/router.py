@@ -177,6 +177,13 @@ _FILTER_RE = re.compile(
 _ANALYSIS_KW_RE = re.compile(r"(분석|설명|요약|해석|진단|평가)")
 _SEARCH_KW_RE = re.compile(r"(찾아|찾고|검색|목록|리스트|조회해|기업만|상위|하위|높은\s*순|낮은\s*순|내림차순|오름차순)")
 _COMPARE_KW_RE = re.compile(r"(비교|\bvs\b|대비)", re.IGNORECASE)
+_COMPARE_REQUEST_RE = re.compile(
+    r"비교(?=\s*(?:하고|해\s*(?:서|줘|주세요)|한\s*(?:뒤|후|다음)|분석|설명|요약|[.!?]|$))"
+)
+_COMPARE_SUBJECT_RE = re.compile(
+    r"(?:의\s+|\s+)(?:재무\s*(?:상태|현황|성과|제표|지표)|실적|수익성|안정성|성장성|현금흐름)"
+    r"(?:\s*[을를은는])?\s*$"
+)
 _DETAIL_KW_RE = re.compile(r"(상세|재무제표|정보)")
 _CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
 _METRIC_LOOKUP_RE = re.compile(
@@ -479,6 +486,12 @@ def _clean_company_token(raw: str) -> str:
 
 def _split_compare_targets(question: str) -> list[str]:
     """비교 질문에서 기업명 후보를 나누고 입력 순서대로 중복을 제거한다."""
+    # 비교 대상만 잘라낸다. 뒤의 ‘차이점을 분석’은 호출부가 원문으로 판정한다.
+    request = _COMPARE_REQUEST_RE.search(question)
+    if request is not None and request.start() > 0:
+        question = question[:request.start()].strip()
+    # ‘SK하이닉스의 재무 상태를’처럼 기업명 뒤에 붙는 비교 항목을 제거한다.
+    question = _COMPARE_SUBJECT_RE.sub("", question)
     cleaned = _COMPARE_KW_RE.sub(" ", question)
     cleaned = re.sub(r"(전전기|전기|당기|수익성|안정성|성장성|재무|실적|분석|설명|해줘|보여줘)", " ", cleaned)
     parts = re.split(r"(?:\s*,\s*|\s+및\s+|\s+하고\s+|\s+이랑\s+|\s+랑\s+|와\s+|과\s+)", cleaned)
