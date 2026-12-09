@@ -3,7 +3,7 @@
 import type { Currency, Period, Status, Value } from '../api/types';
 
 /**
- * 서버 Decimal 문자열 정밀도를 유지하면서 천 단위 콤마, 만/억/조 단위 변환 및 경고 문구를 제공하는 유틸리티
+ * 서버 Decimal 문자열 정밀도를 유지하면서 천 단위 콤마, 만/억/조 단위 변환, 문장 내 금액 포맷 및 경고 문구를 제공하는 유틸리티
  */
 
 export type DisplayScale = 'base' | 'man' | 'eok' | 'jo';
@@ -108,6 +108,19 @@ export function toBaseAmount(value: string, scale: DisplayScale = 'base'): strin
 }
 
 /**
+ * AI 요약 문장 안에 포함된 '숫자 + 통화코드(KRW/USD/CNY/JPY)'를 천 단위 콤마 또는 만/억/조로 가독성 있게 치환
+ */
+export function formatTextAmounts(text: string, scale: DisplayScale = 'base'): string {
+  return text.replace(/(-?[0-9]+(?:\.[0-9]+)?)\s*(KRW|USD|CNY|JPY)\b/g, (raw, numStr: string, cur: Currency) => {
+    try {
+      return formatCurrencyAmount(numStr, cur, scale);
+    } catch {
+      return raw;
+    }
+  });
+}
+
+/**
  * 서버 Decimal 문자열을 %는 그대로, 금액은 선택 단위(기본 천 단위 콤마 원문)로 안전 포맷
  */
 export function formatValue(v: Value | undefined, scale: DisplayScale = 'base'): string {
@@ -140,5 +153,5 @@ export function formatPeriodLabel(period: Period, periodLabel?: string | null): 
 }
 
 /**
- * 모든 표·카드 금액을 천 단위 콤마 및 만/억/조 단위로 변환하되 Number() 파싱 없이 정확도를 보존하는 구조
+ * 표·카드뿐 아니라 AI 자연어 문장 속 금액까지 Number() 파싱 없이 안전하게 콤마/단위 변환하는 포맷터
  */

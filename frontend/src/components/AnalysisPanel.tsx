@@ -1,16 +1,15 @@
 // AI 분석 응답 타입 참조 목적
-// - AnalysisResult : mode(llm/fallback/unavailable), summary, sections, warnings 타입 보장
 import type { AnalysisResult } from '../api/types';
-// 기간 슬롯 라벨 포맷터 참조 목적
-// - formatPeriodLabel : 분석 대상 기간 한글 표시
-import { formatPeriodLabel } from '../utils/formatters';
+// 기간 슬롯 라벨 및 문장 내 금액 포맷터 참조 목적
+import { type DisplayScale, formatPeriodLabel, formatTextAmounts } from '../utils/formatters';
 
 /**
- * AI 분석 결과의 실행 모드(llm/fallback/unavailable), 대상 기업, 근거 ID 연결 섹션 및 한계 경고를 표시하는 패널
+ * AI 분석 결과의 실행 모드, 대상 기업, 콤마·단위가 적용된 요약·근거 섹션 및 한계 경고를 표시하는 패널
  */
 
 type AnalysisPanelProps = {
   analysis: AnalysisResult;
+  scale?: DisplayScale;
   onInspectEvidence: (title: string, evidenceIds: string[]) => void;
 };
 
@@ -21,9 +20,9 @@ const MODE_BADGE: Record<AnalysisResult['mode'], { label: string; style: string 
 };
 
 /**
- * 분석 모드 배지, 요약, 근거 연결 섹션 및 경고 목록 렌더링
+ * 분석 모드 배지, 포맷된 요약, 근거 연결 섹션 및 경고 목록 렌더링
  */
-export function AnalysisPanel({ analysis, onInspectEvidence }: AnalysisPanelProps) {
+export function AnalysisPanel({ analysis, scale = 'base', onInspectEvidence }: AnalysisPanelProps) {
   const badge = MODE_BADGE[analysis.mode];
 
   return (
@@ -40,7 +39,7 @@ export function AnalysisPanel({ analysis, onInspectEvidence }: AnalysisPanelProp
         </span>
       </div>
 
-      <p className="text-sm leading-relaxed text-slate-800">{analysis.summary}</p>
+      <p className="text-sm leading-relaxed text-slate-800">{formatTextAmounts(analysis.summary, scale)}</p>
 
       {analysis.sections.length > 0 && (
         <div className="space-y-2">
@@ -58,7 +57,7 @@ export function AnalysisPanel({ analysis, onInspectEvidence }: AnalysisPanelProp
                   </button>
                 )}
               </div>
-              <p className="mt-1 text-slate-700">{sec.text}</p>
+              <p className="mt-1 text-slate-700">{formatTextAmounts(sec.text, scale)}</p>
             </div>
           ))}
         </div>
@@ -76,5 +75,5 @@ export function AnalysisPanel({ analysis, onInspectEvidence }: AnalysisPanelProp
 }
 
 /**
- * Detail·Compare·Agent 화면이 동일한 분석 모드 배지와 근거 연결 규칙을 공유하도록 분리한 패널 컴포넌트
+ * 서버 원본 응답은 그대로 검증하고 화면 출력 단계에서만 문장 속 금액에 콤마·단위를 적용하는 분석 패널
  */
