@@ -154,8 +154,14 @@ _OP_PATTERNS: tuple[tuple[str, Literal["gte", "lte", "eq", "gt", "lt"]], ...] = 
 
 _KEY_ALT = "|".join(re.escape(alias) for alias, _ in _METRIC_ALIASES)
 _OP_ALT = "|".join(pat for pat, _ in _OP_PATTERNS)
+# 자연어에서는 ‘부채 비율이’처럼 한글 지표명에 띄어쓰기와 조사가 붙을 수 있다.
+_FILTER_KEY_ALT = "|".join(
+    re.escape(alias) if alias.isascii() else r"\s*".join(map(re.escape, alias))
+    for alias, _ in _METRIC_ALIASES
+)
 _FILTER_RE = re.compile(
-    rf"(?P<key>{_KEY_ALT})\s*(?P<num>-?\d+(?:\.\d+)?)\s*(?:%|원|억원|조원|달러)?\s*(?P<op>{_OP_ALT})",
+    rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?"
+    rf"(?P<num>-?\d+(?:\.\d+)?)\s*(?:%|원|억원|조원|달러)?\s*(?P<op>{_OP_ALT})",
     re.IGNORECASE,
 )
 
@@ -351,10 +357,11 @@ def _extract_fs_div(question: str) -> FsDiv | None:
 
 
 def _extract_filters(question: str) -> list[Filter]:
+    """자연어 비교 표현을 공통 검색 필드와 Decimal 임계값으로 변환한다."""
     alias_map = {k.casefold(): v for k, v in _METRIC_ALIASES}
     filters: list[Filter] = []
     for match in _FILTER_RE.finditer(question):
-        raw_key = match.group("key").casefold()
+        raw_key = "".join(match.group("key").split()).casefold()
         key = alias_map.get(raw_key)
         if key is None:
             continue
@@ -404,7 +411,8 @@ def _extract_sort(question: str) -> Sort:
     if "기업명" in question or "이름 순" in question:
         return {"key": "corp_name", "direction": direction}
 
-    lowered = question.casefold()
+    # 지표명에 공백이 있는 질문도 필터와 같은 지표로 정렬한다.
+    lowered = "".join(question.split()).casefold()
     for alias, key in _METRIC_ALIASES:
         if alias.casefold() in lowered:
             return {"key": key, "direction": direction}
