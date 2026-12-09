@@ -85,8 +85,8 @@ def main():
         print('SHA256:',digest)
         print(totals)
         print('markets:',db.execute('SELECT market,count(*),count(corp_code) FROM krx_listings GROUP BY market').fetchall())
-        if digest=='e60bb9896888cf0cb669f574268ad809c7dc1e3b1fed8fdf493b352ac2c1e684' and args.as_of=='2026-12-04':
-            require(totals==dict(raw_rows=502819,companies=2791,krx=2772,matched=2602,matched_rows=472900,krx_unmatched=170),'Baseline mismatch')
+        if digest=='807dedd44e1d0055487765532c75f4c912e5b76fc36aa71d7e6798334d891210' and args.as_of=='2026-12-04':
+            require(totals==dict(raw_rows=503190,companies=2791,krx=2772,matched=2602,matched_rows=473201,krx_unmatched=170),'Baseline mismatch')
         print('PASS: DDL, raw counts, exact match, integrity, rollback (reference only)')
         db.close()
 

@@ -1,6 +1,6 @@
 # FinSight AI | 프로젝트 디렉토리 구조 및 파일별 담당표
 
-v7.4 · React + FastAPI · 4인 / 5일
+v7.5 · React + FastAPI · 4인 / 5일
 
 첨부 예시의 형식(트리 + 파일별 담당 및 설명)을 적용했다. 예시의 PostgreSQL/RAG/정적 UI 구조를 가져오지 않고 기존 React + FastAPI 설계를 유지하고 SQLite 및 상장 필터를 추가한다. **제공**은 설계 ZIP에 실제 포함된 파일, **구현**은 개발자가 작성할 예정 파일, **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. `*`는 동일 담당의 파일 묶음이다.
 
@@ -89,7 +89,7 @@ finsight/
 │   │   └── quality_report.json  # [B · 생성물] 품질 보고서 (자동 생성)
 │   └── raw/
 │       ├── krx_listings_20261204.csv  # [B · 원본] API seed (Git 제외)
-│       └── dart_financials_2025_all.csv  # [B · 원본] 원본 복사 (Git 제외)
+│       └── dart_financials_2025_enriched.csv  # [B · 원본] 원본 복사 (Git 제외)
 ├── docs/
 │   ├── 00_DIRECTORY_STRUCTURE.md  # [A · 제공] 전체 파일 트리와 소유권
 │   ├── 01_SRS.md  # [A · 제공] 범위 및 수용 기준
@@ -105,7 +105,6 @@ finsight/
 │   │   ├── schema.sql  # [B · 제공] 실행 가능한 참조 DDL
 │   │   └── verify_db.py  # [B · 제공] 실제 CSV 적재/매칭 검증 (앱 아님)
 │   ├── CHANGELOG.md  # [A · 제공] 변경 이력·검증 및 한계
-│   ├── TEST_RESULTS.md  # [A · 구현] 결과/미통과/환경/시연 제한
 │   ├── contracts/
 │   │   ├── api_contract.json  # [D · 제공] OpenAPI 3.1 형식 설계 계약
 │   │   ├── mock_examples.json  # [D · 제공] 전체 합성 응답·오류 예시
@@ -129,6 +128,8 @@ finsight/
 │   │       └── *.json  # [D · 제공] 전체 HTTP 응답 본문 46개
 │   └── references/
 │       └── *.webp  # [A · 제공] 제공 UI 이미지 4개
+├── reports/  # [전원 · 별도 관리] 담당자별 최종 시험·검증 보고서 (ZIP 제외)
+│   └── <담당자별 디렉토리>/
 └── frontend/
     ├── index.html  # [A · 구현] SPA entry
     ├── package-lock.json  # [A · 생성물] npm 설치 재현
@@ -191,4 +192,4 @@ finsight/
 ## 3. Git 충돌 방지
 각 파일의 단일 소유자가 변경한다. 다른 담당의 파일은 직접 수정하지 말고 소유자에게 요청한다. Day1 공통 계약 먼저 병합, 변경 시 D가 계약·타입·fixture를 같은 PR에서 갱신하고 A/B/C 확인. CSV·SQLite(.db/-wal/-shm)·키는 커밋하지 않는다.
 
-v7.4 ZIP은 설계·계약·참조 DDL/검증 스크립트만 포함한다. 기존 v7.2 ZIP에 실제 앱 파일이 없었던 것과 동일하게 팀 저장소 코드를 포함하거나 덮어쓰지 않는다. 현재 저장소에서 변경본만 선별 반영한다.
+v7.5 ZIP은 설계·계약·참조 DDL/검증 스크립트만 포함한다. 기존 v7.2 ZIP에 실제 앱 파일이 없었던 것과 동일하게 팀 저장소 코드를 포함하거나 덮어쓰지 않는다. 현재 저장소에서 변경본만 선별 반영한다.

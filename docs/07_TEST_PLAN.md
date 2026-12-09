@@ -1,6 +1,6 @@
 # TEST PLAN | 담당자별 파일 시험 순서
 
-v7.4 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
+v7.5 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_PLAN.md)
 
 각 담당 섹션을 위에서 아래로 실행한다. 시험은 구현과 동시에 작성하고 Day4~5 회귀한다. T01~T11은 기존 SRS 추적 ID 유지. 파일은 저장소 루트 기준이다. 내부 데이터 전달 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 기존 T01~T11 ID와 시험 파일은 유지한다.
 
@@ -14,7 +14,7 @@ v7.4 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 | 04 | 2 | `frontend/src/tests/ExplorePage.test.tsx` | T02/T08/T09 | 최초 진입 자동 POST {}, loading→rows/KPI/total, 0건·503/500·재시도, 초기화·페이지·필터·취소, StrictMode stale |
 | 05 | 3 | `frontend/src/tests/pages.test.tsx` | T08/T11 | 4화면·라우팅·키보드·차트·비교 제한·분석 상태·Agent 패널; 선택 기능 구현 시 추가 |
 | 06 | 4 | `frontend/e2e/platform.spec.ts` | T08/T09 | 실제 API 초기 목록(LLM 없이)→검색→상세→근거→비교→Agent, mock/real 전환, 장애 |
-| 07 | 5 | `docs/TEST_RESULTS.md` | T01~T11 | npm build·회귀 결과, 환경·미실행·발표 제한 기록 |
+| 07 | 5 | 담당자별 `reports/` | T01~T11 | npm build·회귀 결과, 환경·미실행·발표 제한 기록 |
 
 **실행:** frontend에서 `npm run test -- --run`, `npm run build`, `npx playwright test`.
 
@@ -86,7 +86,7 @@ npx playwright install chromium
 npx playwright test
 ```
 수동 시연용 `npm run dev`는 별도 터미널에서 실행한다. Playwright는 A가 webServer를 설정하되 이미 서버가 실행된 경우 재사용한다.
-Day4에는 백엔드에서 `python -m pytest -m performance -q` 및 키가 있을 때 `python -m pytest -m live_llm -q` 실행. npm scripts와 Playwright webServer/환경 구성은 A가 구현한다. live_llm은 단위 테스트 기본 경로에서 제외한다. 테스트 로그의 통과/실패/skip/실행환경/시간을 TEST_RESULTS.md에 기록한다.
+Day4에는 백엔드에서 `python -m pytest -m performance -q` 및 키가 있을 때 `python -m pytest -m live_llm -q` 실행. npm scripts와 Playwright webServer/환경 구성은 A가 구현한다. live_llm은 단위 테스트 기본 경로에서 제외한다. 테스트 로그의 통과/실패/skip/실행환경/시간을 담당자별 `reports/`에 기록한다.
 
 ## 시연 순서
 1. 기업 탐색: 첫 화면에 기본 기업 목록이 자동으로 표시되는지 확인 → 부채비율 100% 이하 및 영업이익률 10% 이상 검색 → 결과 수/정렬/근거 확인.
@@ -126,7 +126,7 @@ TypeScript는 팀 설치 환경에서 실행한다. 전체 OpenAPI 규격 검증
 
 46개 fixture 전체는 [API 명세](04_API_SPEC.md)와 [manifest](contracts/response_scenarios.json)로 추적한다. 각 409/503/500의 setup을 테스트에서 별도로 재현한다.
 
-## 결과 기록 양식 (Day5 docs/TEST_RESULTS.md)
+## 결과 기록 양식 (Day5 담당자별 reports/)
 | 시험 ID | 기능 ID | 파일/명령 | 실행 환경 | 기대값 | 실제값 | PASS/FAIL/SKIP | 담당/조치 |
 |---|---|---|---|---|---|---|---|
 | T01~T11 중 하나 | F/N ID | 실제 실행 명령 | 버전/CSV 해시/모델 | 합격 기준 | 관측값 | 미실행은 SKIP | 담당·재시험 |
@@ -154,8 +154,8 @@ Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 
 ## v7.4 SQLite·KRX 필수 회귀 (기존 T01/T02/T04/T07/T09)
 | 담당 | 시험 | 기대 결과 |
 |---|---|---|
-| B | 실제 CSV 초기 적재·재실행 | 502,819행/2,791기업 및 21 TEXT 원문·1기반 행 ID·원본 SHA 보존; 중복 적재 없음 |
-| B | KRX seed 매칭 | 2026-12-04 기준 2,772종목·2,602기업·472,900행; 미매칭 189기업/170종목 보존; 다른 기준일에는 관측값 기록 |
+| B | 실제 CSV 초기 적재·재실행 | 503,190행/2,791기업 및 21 TEXT 원문·1기반 행 ID·02 DATA SPEC의 신규 SHA-256 보존; 중복 적재 없음 |
+| B | KRX seed 매칭 | 2026-12-04 기준 2,772종목·2,602기업·473,201행; 미매칭 189기업/170종목 보존; 다른 기준일에는 관측값 기록 |
 | B | 매칭 정책 | 앞자리 0/영문, 복수 종목에도 기업 중복 없음, KONEX 제외, 미매칭을 상장폐지로 단정하지 않음 |
 | B | 갱신 | KST 날짜별 성공 1회; 실패 후 재기동 재시도; 양 시장 성공만 반영; 양 시장 빈 응답만 이전 날짜 탐색, 잘못된/부분/이전 기준일 응답 실패; 실패 로그와 이전 데이터 유지 |
 | B | 조회 | 목록/resolve/get_company/get_accounts/get_evidence 모두 같은 상장 집합, 제외는 기존 오류, 동일 원문 Evidence ID 유지 |
@@ -163,7 +163,7 @@ Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 
 | B/D | CLI 및 설정 | CSV 기반 init_db는 키 없이 가능; sync_krx --force는 키 필수(누락·공백 시 비정상 종료 및 DB 미변경); 인증/권한 오류 401/403은 API 실패 처리, 이전 정상 목록 유지; 키·인증 헤더 로그 금지 |
 | C/A | 회귀 | KRW 기본 목록/검색 집계·평균·비교·Agent는 상장 후보만; 합성 mock 수치/스키마 그대로 |
 
-참조 DDL/CSV 매칭 검증(실제 앱과 별도): `python docs/db/verify_db.py --dart data/raw/dart_financials_2025_all.csv --krx data/raw/krx_listings_20261204.csv` (저장소 루트). 실제 앱 구현·라이브 KRX 갱신·성능·E2E는 별도 시험이며 참조 통과로 완료 처리하지 않는다.
+참조 DDL/CSV 매칭 검증(실제 앱과 별도): `python docs/db/verify_db.py --dart data/raw/dart_financials_2025_enriched.csv --krx data/raw/krx_listings_20261204.csv` (저장소 루트). 실제 앱 구현·라이브 KRX 갱신·성능·E2E는 별도 시험이며 참조 통과로 완료 처리하지 않는다.
 
 ### v7.4 세부 시험 (기존 T01/T04/T09에 포함)
 
@@ -177,6 +177,8 @@ Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 
 | sync_krx.py | 일반/force/force+allow-large-change/allow-large-change 단독 | 하루 제한만 또는 급변 제한까지 우회; 단독 거부; 나머지 검증 유지, 실패 비정상 종료 |
 | test_repository.py | 27 슬롯, 정확한 계정·기간 순서, Decimal 표현 차이, IS/CIS 근거 분리, 결측·충돌·복수 실패 | DATA SPEC 7·11절 판정 및 warnings, 원문 보존, 동일 ID 재현 |
 | test_repository.py | get_accounts 호출 전 get_evidence, 제외 기업/근거, 정렬/검색, 준비 실패/갱신 실패 | 선호출 없이 근거 조회; 기존 도메인 오류; 정상 스냅샷으로 fallback, 무효 DB는 DATA_NOT_READY |
-| test_real_data.py | 원본 502,819행/2,791기업, 5개 단위 표본, 초기 2,602기업/472,900행 및 C 계산 | 원본 고정값 유지, 초기 목록 기준 수치만 고정; 갱신 이후는 현재 View에서 계산 |
+| test_real_data.py | 원본 503,190행/2,791기업, 5개 단위 표본, 초기 2,602기업/473,201행 및 C 계산 | 원본 고정값 유지, 초기 목록 기준 수치만 고정; 갱신 이후는 현재 View에서 계산 |
 
-2026-12-08 로컬 사용자 보고: Loader 19 + KRX Loader 22 + ETL 10 = 51 passed(외부 telemetry DeprecationWarning 1건); DB 생성/재실행 PASS. 위 신규 갱신/Repository 시험은 미실행이며 기존 51개에 포함되지 않는다. 전체 실제 앱 회귀는 별도 수행한다.
+v7.4 당시(2026-12-08) 로컬 사용자 보고: Loader 19 + KRX Loader 22 + ETL 10 = 51 passed(외부 telemetry DeprecationWarning 1건); DB 생성/재실행 PASS. 당시 신규 갱신/Repository 시험은 기존 51개에 포함되지 않았다.
+
+2026-12-09 v7.5 사용자 로컬 `python -m pytest -q`: 332 passed, 5 skipped, 1 warning, 17.47초. skip 사유는 별도 확인 대상이며 프론트엔드·E2E·실제 LLM 전체 검증 완료를 의미하지 않는다. 상세 결과는 담당자별 `reports/`에서 관리한다.

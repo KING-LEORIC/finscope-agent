@@ -1,6 +1,6 @@
 # DEVELOPMENT PLAN | 담당자별 파일 구현 순서
 
-v7.4 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 문서·계약·DB 참조 DDL/검증만 포함
+v7.5 · 4인 / 5일 · 저장소 루트 기준 · 앱 구현은 계획이며 ZIP에는 문서·계약·DB 참조 DDL/검증만 포함
 
 전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 개인별 테스트는 [TEST PLAN](07_TEST_PLAN.md). 아래 번호는 **개인별 착수 순서**이며 테스트 먼저 작성 후 구현을 함께 완료한다. Day1 계약이 선행되면 실제 타 팀 모듈을 기다리지 않고 fake/mock을 이용한다. 같은 날 독립 파일은 병렬 가능하다. 내부 계약은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)와 참조 코드에 따른다. 기존 순번과 담당은 유지한다. v7.1 추가 문서/예제는 D Day1 보완 작업이며 B/C 검토, A 승인 대상이다. v7.2 통화 보완은 기존 파일 순서·담당을 유지한다.
 
@@ -94,7 +94,7 @@ Reviewer: D (API) / C (수치 UI)
 ### Day 5
 | 순서 | 파일 | 구현 내용 / 완료 기준 | 선행 계약·파일 |
 |---:|---|---|---|
-| 55 | `docs/TEST_RESULTS.md` | 결과/미통과/환경/시연 제한 | 전체 시험 |
+| 55 | 담당자별 `reports/` | 결과/미통과/환경/시연 제한 취합 | 전체 시험 |
 
 **완료 기준:** 해당 일자 담당 테스트와 인수인계 게이트를 통과해야 완료 처리한다.
 
@@ -105,7 +105,7 @@ Reviewer: C (계정·수식)
 ### Day 1
 | 순서 | 파일 | 구현 내용 / 완료 기준 | 선행 계약·파일 |
 |---:|---|---|---|
-| 01 | `data/raw/dart_financials_2025_all.csv` | 원본 복사 (Git 제외) | — |
+| 01 | `data/raw/dart_financials_2025_enriched.csv` | 원본 복사 (Git 제외) | — |
 | 02 | `docs/02_DATA_SPEC.md` | 데이터·계산 기준 (C 검토) | CSV / SRS |
 | 03 | `backend/app/data/__init__.py` | 패키지 초기화 | — |
 | 04 | `backend/tests/fixtures/mini.csv` | 합성 원본 21컬럼 및 예외(49행, 6기업, 4통화) | 02_DATA_SPEC |
@@ -274,7 +274,7 @@ Reviewer: A (HTTP) / C (Agent)
 ## v7.4 이관 범위
 B가 SQLite 및 KRX를 구현한다. D는 필수 KRX_API_KEY 설정 검증/의존성/기동 함수 호출만 연결(기존 공통 모델·HTTP 변경 없음). A는 Git 제외 및 문서 확인, C는 기존 계산·검색 코드 유지 및 전체 후보 수 회귀 확인. 수동 갱신은 서버 중지 후 재시작으로 인덱스 일관성 확보. 기존 순서에 B의 07a~07d/09a/11a~11b를 추가하며 Day2 B→C/D 게이트에 상장 필터·갱신 실패 시험을 포함한다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
 
-### B 진행 기록 및 잔여 순서 (2026-12-08)
+### B 진행 기록 및 잔여 순서 (v7.4 당시, 2026-12-08)
 
 | 범위 | 상태 |
 |---|---|
@@ -285,3 +285,6 @@ B가 SQLite 및 KRX를 구현한다. D는 필수 KRX_API_KEY 설정 검증/의�
 | Day3 | test_real_data.py 및 통합 회귀, 성능 확인 |
 
 D는 기존 5개 Protocol·공통 모델·예외 유지, config의 parquet_path 미사용 여부 전체 확인 후 제거, 기존 lifespan 연결 및 ReadyState 검증. C는 기존 기간 검증/ScreenIndex 재사용. 타 담당 파일은 소유자와 조율한다.
+
+### v7.5 데이터셋 전환
+B의 입력 경로·고정 해시·회귀 기대값만 갱신한다. 기존 담당자 및 Day1~5 일정은 유지한다. 각 담당자는 최종 시험·검증 보고서를 `reports/` 아래 자신의 디렉토리에 기록하고 A가 취합한다.

@@ -1,10 +1,10 @@
 # DATABASE SPEC | SQLite 및 KRX 상장 필터
 
-v7.4 · 2026-12-08 · B 설계/구현 · D 기동 연동 · A/C 검토
+v7.5 · 2026-12-09 · B 설계/구현 · D 기동 연동 · A/C 검토
 
 ## 1. 범위와 변경 원칙
 
-- 원천: 기존 2025년 사업보고서 CSV 그대로. 21개 컬럼/502,819행/2,791기업 전량 보존. 당기/전기/전전기, 9계정·6지표, Decimal 및 원본 해시/Evidence 계약 유지.
+- 원천: 2025년 사업보고서 보강 CSV. 21개 컬럼/503,190행/2,791기업 전량 보존. 당기/전기/전전기, 9계정·6지표, Decimal 및 원본 해시/Evidence 계약 유지.
 - SQLite 파일 `data/processed/finsight.db`. 별도 DB 서버/ORM 불필요, Python `sqlite3`. 기존 loader/계정 매핑 사용. DB 내부 변경은 B 소유이며 C/D는 기존 5개 조회 함수 사용.
 - 마지막 정상 KRX 코스피·코스닥 상장 종목 목록으로만 기본 조회 범위 제한. KONEX 제외, KOSDAQ GLOBAL은 KOSDAQ에 포함. 재무 데이터가 없는 종목을 임의 생성하지 않는다. 현재 거래 가능/거래정지 여부는 판정하지 않는다.
 - 다년도 보고서 도입, 계정/지표 확대, 업종·테마·주가·가치평가 모두 미정. 여러 CSV를 식별할 수 있는 키만 마련하고 이번 로더는 여전히 2025/11011 한 데이터셋만 허용한다. 다년도 수치 선택 정책이나 연도 기반 분석은 구현하지 않는다.
@@ -14,11 +14,11 @@ v7.4 · 2026-12-08 · B 설계/구현 · D 기동 연동 · A/C 검토
 
 | 파일 | 기준 | 관측값 |
 |---|---|---|
-| `dart_financials_2025_all.csv` | 기존 원본 | 21컬럼, 502,819행, 2,791기업, SHA-256 `e60bb9896888cf0cb669f574268ad809c7dc1e3b1fed8fdf493b352ac2c1e684` |
+| `dart_financials_2025_enriched.csv` | v7.5 운영 입력 | 21컬럼, 503,190행, 2,791기업, SHA-256 `807dedd44e1d0055487765532c75f4c912e5b76fc36aa71d7e6798334d891210` |
 | `krx_listings_20261204.csv` | API 2026-12-04 | 12컬럼, KOSPI 935, KOSDAQ 1,837, 합계 2,772종목 |
 | `data_4234_20261207.csv` | 홈페이지 2026-12-07 | 2,879종목(KONEX 107 포함); 대상 2,772종목과 API의 종목코드 집합 일치 |
 
-정확한 종목코드 교집합 기준 2,602기업/472,900행(기업 기준 93.23%), DART 미매칭 189기업(코넥스 13, 전체 목록 미존재 176), KRX 미매칭 170종목. KRX 시장별 KOSPI 824/935, KOSDAQ 1,778/1,837. 매칭 수치는 기준일의 관측 결과로, 운영 중 상수로 사용하지 않는다. 재무 원본 189기업을 삭제하지 않는다. 미매칭 종목 중 우선주 및 신규 상장 등이 존재하나 모든 미매칭 사유를 확정하지 않는다. 회사명/종목약명은 서로 다를 수 있으므로 이름으로 강제 매칭하지 않는다. 종목코드 변경·재사용에 따른 동일 법인 여부는 미검증이다. 필요 시 DART 고유번호 등 근거를 별도 확보한다.
+정확한 종목코드 교집합 기준 2,602기업/473,201행(기업 기준 93.23%), DART 미매칭 189기업(기존 조사 기록: 코넥스 13, 전체 목록 미존재 176), KRX 미매칭 170종목. KRX 시장별 KOSPI 824/935, KOSDAQ 1,778/1,837. 기존 KRX seed를 그대로 사용한다. 별도 조사 집합 2,601개는 운영 View와 구분하며 특정 종목을 하드코딩하지 않는다. 매칭 수치는 기준일의 관측 결과로, 운영 중 상수로 사용하지 않는다. 재무 원본 189기업을 삭제하지 않는다. 미매칭 종목 중 우선주 및 신규 상장 등이 존재하나 모든 미매칭 사유를 확정하지 않는다. 회사명/종목약명은 서로 다를 수 있으므로 이름으로 강제 매칭하지 않는다. 종목코드 변경·재사용에 따른 동일 법인 여부는 미검증이다. 필요 시 DART 고유번호 등 근거를 별도 확보한다.
 
 ## 3. ERD (5개 테이블 + 1 View)
 
@@ -104,7 +104,7 @@ ERD의 raw_financials/krx_listings는 대표 필드만 표시한다. 전체 컬�
 ## 5. 로컬 구축 및 배포
 
 ```text
-data/raw/dart_financials_2025_all.csv
+data/raw/dart_financials_2025_enriched.csv
         krx_listings_20261204.csv
 data/processed/finsight.db          # 자동 생성, Git 제외
                quality_report.json # 자동 생성
@@ -112,7 +112,7 @@ data/processed/finsight.db          # 자동 생성, Git 제외
 
 - 팀원에게 원본 CSV 두 개와 구축 스크립트를 별도 전달한다. ZIP에는 원본 CSV/DB/키를 포함하지 않는다. `.gitignore`: 원본 CSV, `*.db`, `*.db-wal`, `*.db-shm`, `*.db-journal`, 임시 파일, `.env` 제외.
 - 최초 구축: backend에서 `python -m scripts.init_db`. `get_settings()`의 resolved_data_root/raw_csv_path/db_path/quality_report_path를 사용한다(기본 저장소 루트 data, DATA_ROOT 지정 시 공통 설정 경로). 원본 해시·행·스키마 및 단위/통화 정책은 DATA SPEC에 따른다. B의 `loader.py` 출력에서 원본 문자열과 source_row_id를 보존한다. `datasets` 및 `companies` 구축 후 원본 행 적재, KRX seed 검증/매칭 후 SUCCESS 기록 및 목록 적재. 품질 보고서에는 기존 원천 통계·해시·단위 정책 유지, seed 기준일과 초기 매칭 수 추가(초기 관측값임을 명시; 최신 갱신은 sync_history/DB 조회).
-- 임시 DB에서 일괄 트랜잭션 후 `integrity_check`, `foreign_key_check`, 행/기업/원본 해시 대조, view 결과 확인. 연결 종료 후 파일 교체. 품질 보고서도 임시 파일 후 교체; 두 파일 교체는 단일 원자 연산이 아니므로 서버는 해시/행 수 불일치 감지 시 DATA_NOT_READY. 같은 원본으로 재실행 시 검증 후 no-op(기존 KRX 목록 유지); 다른 원본 또는 기존 DB 불일치 시 실패, 명시적 관리자 복구/재구축 필요. 서버 실행 중 DB 재구축 금지.
+- 임시 DB에서 일괄 트랜잭션 후 `integrity_check`, `foreign_key_check`, 행/기업/원본 해시 대조, view 결과 확인. 연결 종료 후 파일 교체. 품질 보고서도 임시 파일 후 교체; 두 파일 교체는 단일 원자 연산이 아니므로 서버는 해시/행 수 불일치 감지 시 DATA_NOT_READY. 같은 원본으로 재실행 시 검증 후 no-op(기존 KRX 목록 유지); 다른 원본 또는 기존 DB 불일치 시 실패, 명시적 관리자 복구/재구축 필요. 서버 실행 중 DB 재구축 금지. v7.5 전환 시 기존 DB 및 품질 보고서를 함께 백업한 뒤 재구축한다. 기존 Evidence ID는 신규 해시로 변경된다.
 - 서버 기동 시 DB/품질 보고서 준비 확인; 자동으로 원본 재적재하지 않는다. KRX 갱신은 재무제표·datasets/companies/raw_financials·Evidence를 변경하지 않는다.
 
 ## 6. KRX API 및 갱신
@@ -218,7 +218,7 @@ B 제공 `prepare_repository(data_root: str | Path, krx_api_key: str) -> SQLiteR
 참조 DDL과 실제 CSV를 임시 DB에 적재하여 검증하는 명령(저장소 루트):
 
 ```bash
-python docs/db/verify_db.py --dart data/raw/dart_financials_2025_all.csv --krx data/raw/krx_listings_20261204.csv
+python docs/db/verify_db.py --dart data/raw/dart_financials_2025_enriched.csv --krx data/raw/krx_listings_20261204.csv
 ```
 
-참조 시험: 실제 원본 502,819행, 2,791기업, KRX 2,772종목, 2,602 매칭 기업, 472,900 매칭 행, 170 KRX 미매칭, FK/integrity 검사 및 갱신 중 예외 rollback 재현 PASS. 참조 스크립트는 실제 앱/운영 DB를 생성하지 않으며 임시 DB를 제거한다. 2026-12-08 팀 로컬 실행으로 Loader 19, KRX Loader 22, ETL 10(총 51) 통과 및 실제 DB 구축·재실행을 확인했다. API 응답 형태 실측은 6.2절 참조. 갱신 모듈/Repository 구현 및 시험, API의 장기 변동·정확한 제공 시각, UI/LLM E2E, 성능은 별도 검증 대상이다. 원본과 DB/키를 ZIP에 포함하지 않았다.
+참조 시험: 실제 원본 503,190행, 2,791기업, KRX 2,772종목, 2,602 매칭 기업, 473,201 매칭 행, 170 KRX 미매칭, FK/integrity 검사 및 갱신 중 예외 rollback 재현 PASS. 참조 스크립트는 실제 앱/운영 DB를 생성하지 않으며 임시 DB를 제거한다. 2026-12-09 v7.5 사용자 로컬 전체 pytest: 332 passed, 5 skipped, 1 warning. 기존 v7.4 시험 이력은 CHANGELOG 참조. API 응답 형태 실측은 6.2절 참조. API의 장기 변동·정확한 제공 시각, UI/LLM E2E 및 미실행 시험은 별도 검증 대상이다. 원본과 DB/키를 ZIP에 포함하지 않았다.

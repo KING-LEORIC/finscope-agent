@@ -1,6 +1,6 @@
 # INTERNAL INTERFACE SPEC | 백엔드 모듈 간 인터페이스 및 스키마
 
-v7.4 · 2026-12-08 · D 계약 책임 / B·C 구현 및 검토 / A 승인
+v7.5 · 2026-12-09 · D 계약 책임 / B·C 구현 및 검토 / A 승인
 
 **읽는 방법:** 담당 구간의 호출 표 → 해당 객체 필드 사전 → 예시 → 인수 기준 순으로 확인한다. 본 문서는 기존 v7 계약을 개발자가 쉽게 사용할 수 있도록 통합 설명한다. 기존 함수 시그니처와 외부 API는 유지하며, SDS에 이름만 있던 내부 `AgentResponse`는 v7.1 참조 코드에 추가했다. 팀 승인 및 실제 앱 이관은 별도다.
 
@@ -425,7 +425,7 @@ def read_accounts(repository: DataRepository, corp_code: str) -> AccountBundle:
 # repository.get_evidence(evidence_id) -> Evidence
 ```
 
-Repository는 원본의 `used_fs_div`를 `CompanyRef.fs_div`로, `bsns_year` 문자열을 정수로 변환한다. 원본 `thstrm_amount` 등은 Evidence.raw_amount에 원문으로 보존하고 Value.value에는 파싱 결과만 전달한다. Evidence ID는 DATA SPEC 11절 규칙(데이터 해시, sj_div, period, 정렬·중복 제거한 source_row_ids)으로 생성한다. mock ID는 합성이다.
+Repository는 원본의 `used_fs_div`를 `CompanyRef.fs_div`로, `bsns_year` 문자열을 정수로 변환한다. 최종 운영 CSV의 `thstrm_amount` 등은 Evidence.raw_amount에 원문으로 보존하고(최초 공시 원문임을 보장하지 않음) Value.value에는 파싱 결과만 전달한다. Evidence ID는 DATA SPEC 11절 규칙(데이터 해시, sj_div, period, 정렬·중복 제거한 source_row_ids)으로 생성한다. mock ID는 합성이다.
 
 ### 5.2 C → D: 검색 및 상세
 

@@ -1,10 +1,10 @@
 # API SPEC | 요청·응답 통합 명세
 
-v7.4 · 2026-12-08 · D 계약 / B·C 생성 로직 / A 화면 연결
+v7.5 · 2026-12-09 · D 계약 / B·C 생성 로직 / A 화면 연결
 
 **사용 방법:** 필요한 API 하나를 선택한다. 요청 → 내부 처리 → 응답 예시 → 전체 필드 → 예외·시험 순서로 읽는다. 중첩 객체는 같은 문서의 공통 모델 링크로 이동한다. 큰 JSON 예시는 발췌이며 실제 구현에는 전체 fixture를 사용한다.
 
-백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로·필드·타입·필수 여부는 v7과 동일하다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.4는 v7.3의 SQLite 및 상장 매칭 조회 범위를 유지하며 갱신·Repository 내부 정책만 보강한다. 기존 HTTP 경로·타입·fixture는 변경하지 않는다.
+백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로·필드·타입·필수 여부는 v7과 동일하다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.5는 보강 데이터셋으로 전환하며 v7.4의 SQLite 및 상장 매칭·갱신·Repository 내부 정책을 유지한다. 기존 HTTP 경로·타입·fixture는 변경하지 않는다.
 
 ## 빠른 찾기
 | Method | Path | 요청 | 응답 | HTTP 오류 |
@@ -398,7 +398,7 @@ B: test_repository.py, test_real_data.py / D: test_api.py, test_contract.py / A:
 
 **④ 예외 및 구현 주의**
 
-ID를 URL 인코딩한다. raw_amount가 빈 문자열이면 원문 빈값을 표시한다. 여러 근거 중 하나가 실패해도 나머지는 유지하고 실패한 ID만 재시도한다. source_row_ids는 CSV 헤더 제외 1기반 레코드 번호이며 물리 줄 번호가 아니다. 합성 예시 번호를 실제 CSV 근거로 사용하지 않는다.
+ID를 URL 인코딩한다. raw_amount가 빈 문자열이면 원문 빈값을 표시한다. 여러 근거 중 하나가 실패해도 나머지는 유지하고 실패한 ID만 재시도한다. source_row_ids는 CSV 헤더 제외 1기반 레코드 번호이며 물리 줄 번호가 아니다. 합성 예시 번호를 실제 CSV 근거로 사용하지 않는다. 원문은 운영 입력 CSV 문자열이며 최초 공시 원문임을 보장하지 않는다.
 
 **⑤ 담당 및 테스트**
 
@@ -887,4 +887,4 @@ request_id는 서버에서 발급하고 로그와 연결한다. details는 항�
 
 
 ## v7.4 조회 범위 및 호환성
-검색·상세·비교·분석·Agent 모두 B의 동일 상장 매칭 집합을 사용한다. 제외된 기업의 직접 상세/비교/분석은 기존 COMPANY_NOT_FOUND(404), Agent는 기존 미존재/재질문 정책, 제외 근거는 EVIDENCE_NOT_FOUND(404). 검색 `excluded_missing`은 상장 후보 내 기존 결측 의미를 유지하며 상장 제외 189개를 포함하지 않는다. 마지막 정상 목록이 있으면 KRX 장애만으로 503을 반환하지 않는다. 정상 목록이 없거나 DB가 미준비면 기존 503. JSON 예제는 합성 데이터이며 2,602를 강제하지 않는다. 거래정지·실시간 상장 확인 및 KRX 갱신일 UI 필드는 제공하지 않는다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
+검색·상세·비교·분석·Agent 모두 B의 동일 상장 매칭 집합을 사용한다. 제외된 기업의 직접 상세/비교/분석은 기존 COMPANY_NOT_FOUND(404), Agent는 기존 미존재/재질문 정책, 제외 근거는 EVIDENCE_NOT_FOUND(404). 검색 `excluded_missing`은 상장 후보 내 기존 결측 의미를 유지하며 상장 제외 기업(초기 seed 기준 189개)을 포함하지 않는다. 마지막 정상 목록이 있으면 KRX 장애만으로 503을 반환하지 않는다. 정상 목록이 없거나 DB가 미준비면 기존 503. JSON 예제는 합성 데이터이며 2,602를 강제하지 않는다. 거래정지·실시간 상장 확인 및 KRX 갱신일 UI 필드는 제공하지 않는다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
