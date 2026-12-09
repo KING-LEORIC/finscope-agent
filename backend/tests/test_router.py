@@ -308,6 +308,39 @@ def test_ratio_filter_accepts_spaces_and_korean_particles(
     assert result.search_request["sort"]["key"] == "debt_ratio"
 
 
+@pytest.mark.parametrize(
+    ("question", "key", "lower", "upper"),
+    [
+        ("부채비율이 39.7프로 기업을 보여라", "debt_ratio", ("gte", "39.65"), ("lt", "39.75")),
+        ("부채비율이 39.70%인 기업 보여줘", "debt_ratio", ("gte", "39.695"), ("lt", "39.705")),
+        ("영업이익률이 -2.5%인 기업을 보여줘", "operating_margin", ("gt", "-2.55"), ("lte", "-2.45")),
+        ("영업이익률이 0%인 회사 보여줘", "operating_margin", ("gt", "-0.5"), ("lt", "0.5")),
+    ],
+)
+def test_ratio_question_without_operator_uses_rounded_match(
+    router_repo, empty_ctx, question, key, lower, upper
+):
+    """입력 자릿수 및 HALF_UP 경계에 맞는 비교 범위를 만든다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent) == ("READY", "SEARCH")
+    assert result.search_request is not None
+    # 입력 정밀도와 부호에 따라 중간값 경계를 포함하는 쪽이 달라진다.
+    assert result.search_request["filters"] == [
+        {"key": key, "op": op, "value": threshold} for op, threshold in (lower, upper)
+    ]
+
+
+def test_ratio_question_keeps_explicit_equality_exact(router_repo, empty_ctx):
+    """비교 연산이 명시된 질문은 기존 정확 비교를 유지한다."""
+    result = plan("부채비율 39.7프로 같은 기업 찾아줘", empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.search_request is not None
+    assert result.search_request["filters"] == [
+        {"key": "debt_ratio", "op": "eq", "value": "39.7"}
+    ]
+
+
 def test_sds_case_03_and_conditions_and_vague_ref(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
