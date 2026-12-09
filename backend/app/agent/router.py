@@ -161,7 +161,8 @@ _FILTER_KEY_ALT = "|".join(
 )
 _FILTER_RE = re.compile(
     rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?"
-    rf"(?P<num>-?\d+(?:\.\d+)?)\s*(?:%|원|억원|조원|달러)?\s*(?P<op>{_OP_ALT})",
+    # 백분율의 기호와 한글 표현을 모두 읽고, 검색 값은 같은 숫자로 전달한다.
+    rf"(?P<num>-?\d+(?:\.\d+)?)\s*(?:%|프로|퍼센트|원|억원|조원|달러)?\s*(?P<op>{_OP_ALT})",
     re.IGNORECASE,
 )
 
