@@ -37,7 +37,11 @@ SUPPORTED_CURRENCIES: tuple[Currency, ...] = ("KRW", "USD", "CNY", "JPY")
 
 
 def _strict_search_schema(schema: Any) -> Any:
-    """공통 검색 계약을 구조화 출력용으로 변환하고 입력 검증은 Pydantic에 맡긴다."""
+    """검색 스키마를 LLM 구조화 출력 형식으로 변환한다.
+
+    객체의 모든 필드를 필수로 지정하고 추가 필드를 막는다.
+    값의 패턴과 범위는 계획을 재검증할 때 Pydantic이 확인한다.
+    """
     if isinstance(schema, list):
         return [_strict_search_schema(item) for item in schema]
     if not isinstance(schema, dict):
@@ -188,6 +192,7 @@ class RetryBudget:
     remaining: int = 1
 
     def consume(self) -> bool:
+        """남은 재시도 횟수가 있으면 1회를 차감하고 True를 반환한다."""
         if self.remaining <= 0:
             return False
         self.remaining -= 1
@@ -204,7 +209,10 @@ class CompanyResolution:
 
 
 def resolve_company_target(query: str, repository: DataRepository) -> CompanyResolution:
-    """03_SDS.md 10절 규칙에 따라 기업명/코드를 해소한다."""
+    """코드 일치, 기업명 일치, 단일 검색 후보 순으로 기업을 확정한다.
+
+    같은 우선순위에서 여러 기업이 일치하면 사용자가 선택할 후보를 반환한다.
+    """
     q = query.strip()
     if not q:
         return CompanyResolution(status="not_found")
@@ -233,6 +241,7 @@ def resolve_company_target(query: str, repository: DataRepository) -> CompanyRes
 
 
 def _clarification(message: str, period: Period = "current") -> QueryPlan:
+    """추가 입력을 요청하는 계획을 만들고 기존 조회 기간을 유지한다."""
     return QueryPlan(
         state="NEED_CLARIFICATION",
         intent="SEARCH",
@@ -245,6 +254,7 @@ def _clarification(message: str, period: Period = "current") -> QueryPlan:
 
 
 def _unsupported(message: str) -> QueryPlan:
+    """서비스 범위를 벗어난 질문에 대해 도구를 실행하지 않는 계획을 만든다."""
     return QueryPlan(
         state="UNSUPPORTED",
         intent="UNSUPPORTED",
@@ -257,7 +267,11 @@ def _unsupported(message: str) -> QueryPlan:
 
 
 def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> QueryPlan:
-    """03_SDS.md 10절 불변식에 따라 QueryPlan을 재검증한다."""
+    """규칙과 LLM에서 만든 계획을 실행 전에 공통 기준으로 검증한다.
+
+    검색 조건은 요청 스키마에 맞추고, 기업 조회는 대상 수와 존재 여부를 확인한다.
+    비교 대상의 통화·재무제표 구분·사업연도·보고서 코드도 확인한다.
+    """
     period: Period = plan_obj.period if plan_obj.period in VALID_PERIODS else "current"
 
     if plan_obj.state == "UNSUPPORTED" or plan_obj.intent == "UNSUPPORTED":
@@ -330,6 +344,8 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
 
 
 def _extract_period(question: str) -> Period:
+    """질문의 회계 기간을 읽고 생략된 경우 당기로 처리한다."""
+    # '전전기'에도 '전기'가 포함되므로 전전기를 먼저 확인한다.
     if "전전기" in question or "2기전" in question:
         return "two_back"
     if "전기" in question:
@@ -338,6 +354,7 @@ def _extract_period(question: str) -> Period:
 
 
 def _extract_currency(question: str) -> tuple[Currency, bool]:
+    """통화 코드와 해석 성공 여부를 반환한다. 유로가 명시되면 실패로 표시한다."""
     upper = question.upper()
     if "EUR" in upper or "유로" in question:
         return "KRW", False
@@ -351,6 +368,7 @@ def _extract_currency(question: str) -> tuple[Currency, bool]:
 
 
 def _extract_fs_div(question: str) -> FsDiv | None:
+    """연결·별도 재무제표 구분을 읽고 지정이 없으면 None을 반환한다."""
     upper = question.upper()
     if "연결" in question or "CFS" in upper:
         return "CFS"
@@ -402,6 +420,7 @@ def _rounded_ratio_filters(key: Key, target: Decimal) -> list[Filter]:
 
 
 def _extract_trends(question: str) -> tuple[list[Trend], bool]:
+    """매출·영업이익의 추세 조건과 증가·감소 표현의 충돌 여부를 반환한다."""
     trends: list[Trend] = []
     inc_kw = ("증가", "상승", "성장", "우상향")
     dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄어")
@@ -424,6 +443,7 @@ def _extract_trends(question: str) -> tuple[list[Trend], bool]:
 
 
 def _extract_sort(question: str) -> Sort:
+    """정렬 항목과 방향을 읽는다. 기본값은 매출 내림차순이다."""
     direction: Literal["asc", "desc"] = "desc"
     if any(w in question for w in ("낮은 순", "하위", "작은 순", "오름차순", "적은 순")):
         direction = "asc"
@@ -442,6 +462,7 @@ def _extract_sort(question: str) -> Sort:
 
 
 def _clean_company_token(raw: str) -> str:
+    """조회 표현과 끝에 붙은 조사를 걷어 기업명 검색에 쓸 문자열을 만든다."""
     text = raw.strip()
     text = re.sub(r"\b(전전기|전기|당기|기업|회사)\b", " ", text)
     text = re.sub(
@@ -455,6 +476,7 @@ def _clean_company_token(raw: str) -> str:
 
 
 def _split_compare_targets(question: str) -> list[str]:
+    """비교 질문에서 기업명 후보를 나누고 입력 순서대로 중복을 제거한다."""
     cleaned = _COMPARE_KW_RE.sub(" ", question)
     cleaned = re.sub(r"(전전기|전기|당기|수익성|안정성|성장성|재무|실적|분석|설명|해줘|보여줘)", " ", cleaned)
     parts = re.split(r"(?:\s*,\s*|\s+및\s+|\s+하고\s+|\s+이랑\s+|\s+랑\s+|와\s+|과\s+)", cleaned)
@@ -477,6 +499,7 @@ class AgentRouter:
         llm_call_timeout: float = DEFAULT_LLM_CALL_TIMEOUT,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """기업 조회 저장소와 선택적 LLM 클라이언트, 시간 제한 설정을 받는다."""
         self._repository = repository
         self._llm_client = llm_client
         self._llm_call_timeout = llm_call_timeout
@@ -490,6 +513,11 @@ class AgentRouter:
         *,
         retry_budget: RetryBudget | None = None,
     ) -> QueryPlan:
+        """질문 형식과 지원 범위를 확인한 뒤 규칙으로 계획을 만든다.
+
+        일치하는 규칙이 없을 때 설정된 LLM으로 해석을 시도한다.
+        생성한 계획은 같은 검증 함수를 거쳐 반환한다.
+        """
         start = self._clock()
         if not isinstance(question, str) or not question.strip() or len(question) > 1000:
             return _clarification("질문을 1~1000자 이내로 입력해 주세요.")
@@ -534,6 +562,10 @@ class AgentRouter:
         return validated
 
     def _plan_by_rules(self, q: str, context: Context) -> QueryPlan | None:
+        """비교, 특정 기업 지표 조회, 조건 검색, 상세·분석 순으로 해석한다.
+
+        일치하는 규칙이 없으면 None을 반환해 LLM 해석으로 넘길 수 있게 한다.
+        """
         period = _extract_period(q)
 
         if any(w in q for w in ("두 조건 모두", "모두 적용", "둘 다")):
@@ -695,6 +727,11 @@ class AgentRouter:
         deadline: float,
         budget: RetryBudget,
     ) -> QueryPlan:
+        """질문과 대화에 나온 기업 코드를 LLM에 전달해 구조화된 계획을 받는다.
+
+        전체 마감 시각과 호출별 시간 제한을 적용하고, 공유 재시도 횟수를 사용한다.
+        응답에 포함된 기업명은 저장소에서 실제 기업 코드로 확인한다.
+        """
         messages = [
             {
                 "role": "system",
@@ -776,7 +813,7 @@ def plan(
     llm_client: LLMClient | None = None,
     retry_budget: RetryBudget | None = None,
 ) -> QueryPlan:
-    """질문 계획을 생성해 반환한다."""
+    """대화 문맥이 생략되면 빈 문맥을 만들고 AgentRouter에 계획 생성을 맡긴다."""
     normalized_ctx: Context = (
         context if context is not None else {"corp_codes": [], "last_intent": None}
     )
