@@ -285,22 +285,25 @@ def test_sds_case_02_debt_ratio_lte(router_repo: FakeRepository, empty_ctx: Cont
 
 
 @pytest.mark.parametrize(
-    "question",
+    ("question", "threshold"),
     [
-        "부채 비율이 50% 이하인 기업들을 보여줘",
-        "부채비율은 50 % 이하인 기업 찾아줘",
+        ("부채 비율이 50% 이하인 기업들을 찾아라", "50"),
+        ("부채비율은 50 % 이하인 기업 찾아줘", "50"),
+        ("부채 비율이 40프로 이하인 기업들을 찾아라", "40"),
+        ("부채비율이 40 퍼센트 이하인 기업을 찾아줘", "40"),
     ],
 )
 def test_ratio_filter_accepts_spaces_and_korean_particles(
-    router_repo, empty_ctx, question
+    router_repo, empty_ctx, question, threshold
 ):
-    """구어체에서 붙은 조사와 지표명 안의 공백을 검색 조건으로 해석한다."""
+    """구어체의 조사, 공백, 퍼센트 표현을 같은 비율 필터로 해석한다."""
     result = plan(question, empty_ctx, _deadline(), repository=router_repo)
 
     assert (result.state, result.intent) == ("READY", "SEARCH")
     assert result.search_request is not None
+    # 검색 API는 비율을 백분율 단위로 받으므로 40프로는 문자열 "40"으로 전달한다.
     assert result.search_request["filters"] == [
-        {"key": "debt_ratio", "op": "lte", "value": "50"}
+        {"key": "debt_ratio", "op": "lte", "value": threshold}
     ]
     assert result.search_request["sort"]["key"] == "debt_ratio"
 
