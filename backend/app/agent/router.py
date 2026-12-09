@@ -5,7 +5,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Literal
 
 from pydantic import ValidationError
@@ -27,6 +27,7 @@ from app.core.internal_models import (
     Trend,
 )
 from app.core.protocols import DataRepository, LLMClient
+from app.core.semantic_rules import METRIC_KEYS
 
 logger = logging.getLogger("finscope.agent.router")
 
@@ -162,7 +163,8 @@ _FILTER_KEY_ALT = "|".join(
 _FILTER_RE = re.compile(
     rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?"
     # 백분율의 기호와 한글 표현을 모두 읽고, 검색 값은 같은 숫자로 전달한다.
-    rf"(?P<num>-?\d+(?:\.\d+)?)\s*(?:%|프로|퍼센트|원|억원|조원|달러)?\s*(?P<op>{_OP_ALT})",
+    rf"(?P<num>-?\d+(?:\.\d+)?)\s*(?P<unit>%|프로|퍼센트|원|억원|조원|달러)?\s*"
+    rf"(?:(?P<op>{_OP_ALT})|(?:인\s*)?(?=기업|회사|종목))",
     re.IGNORECASE,
 )
 
@@ -366,18 +368,37 @@ def _extract_filters(question: str) -> list[Filter]:
         key = alias_map.get(raw_key)
         if key is None:
             continue
+        try:
+            dec = Decimal(match.group("num"))
+        except InvalidOperation:
+            continue
         raw_op = match.group("op")
+        if raw_op is None:
+            # ‘39.7프로 기업’처럼 연산을 생략한 비율 질문은 해당 자릿수로 보이는 값을 찾는다.
+            if key in METRIC_KEYS and match.group("unit") in {"%", "프로", "퍼센트"}:
+                filters.extend(_rounded_ratio_filters(key, dec))
+            continue
         op: Literal["gte", "lte", "eq", "gt", "lt"] = "gte"
         for pat, mapped_op in _OP_PATTERNS:
             if re.fullmatch(pat, raw_op, re.IGNORECASE):
                 op = mapped_op
                 break
-        try:
-            dec = Decimal(match.group("num"))
-        except InvalidOperation:
-            continue
         filters.append({"key": key, "op": op, "value": format(dec, "f")})
     return filters
+
+
+def _rounded_ratio_filters(key: Key, target: Decimal) -> list[Filter]:
+    """입력 정밀도로 HALF_UP 했을 때 target이 되는 원본 값의 범위를 계산한다."""
+    # 반올림 일치를 하한·상한으로 표현해 검색 엔진의 원본 Decimal 비교를 재사용한다.
+    with localcontext() as ctx:
+        ctx.prec = len(target.as_tuple().digits) + 2
+        half_unit = Decimal(5).scaleb(target.as_tuple().exponent - 1)
+        lower, upper = target - half_unit, target + half_unit
+    # 중간값은 0에서 멀어지는 쪽으로 반올림하므로 부호에 따라 포함 경계가 달라진다.
+    return [
+        {"key": key, "op": "gte" if target > 0 else "gt", "value": format(lower, "f")},
+        {"key": key, "op": "lte" if target < 0 else "lt", "value": format(upper, "f")},
+    ]
 
 
 def _extract_trends(question: str) -> tuple[list[Trend], bool]:
