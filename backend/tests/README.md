@@ -78,7 +78,7 @@ python -m pytest tests/test_router.py tests/test_agent.py tests/test_api.py test
 
 | 순서 | 테스트 파일 | 마커 | 실행 전제 상태 | 검증 목적 |
 |---:|---|---|---|---|
-| 17 | `test_real_data.py` | `real_data` | `python -m scripts.init_db` 완료(`finsight.db` 존재) + `KRX_API_KEY` | 실제 502,819행·상장 매칭 DB에서 삼성전자(`00126380`) 9계정·6지표(`ROE 10.78%` 등) 회귀 |
+| 17 | `test_real_data.py` | `real_data` | `python -m scripts.init_db` 완료(`finsight.db` 존재) + `KRX_API_KEY` | 실제 503,190행·상장 매칭 DB에서 삼성전자(`00126380`) 9계정·6지표(`ROE 10.78%` 등) 회귀 |
 | 18 | `test_live_llm.py` | `live_llm` | `backend/.env`에 `LLM_API_KEY`, `LLM_MODEL` 설정 | 실제 LLM 질의 5건이 근거 ID 매핑·`UNIT_SCALE_UNVERIFIED`를 유지하고 외부 원인을 지어내지 않는지 확인 |
 | 19 | `test_performance.py` | `performance` | `finsight.db` 구축 완료 + `KRX_API_KEY` | warm 상태 검색·상세 조회 각 20회 `p95 <= 2.0초` 달성 여부 측정 |
 

@@ -207,7 +207,7 @@ def seed(tmp_path, monkeypatch):
                 VALUES (1, ?, ?, 2025, ?, ?)
                 """,
                 (
-                    "dart_financials_2025_all.csv",
+                    "dart_financials_2025_enriched.csv",
                     dataset_hash,
                     len(rows),
                     now.isoformat(),

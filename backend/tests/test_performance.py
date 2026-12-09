@@ -102,7 +102,7 @@ def test_warm_search_and_detail_p95_under_2_seconds() -> None:
             lambda: client.get("/api/v1/companies/00126380")
         )
 
-    print("\n=== T10 Performance Summary (docs/TEST_RESULTS.md) ===")
+    print("\n=== T10 Performance Summary ===")
     print(f"OS: {platform.platform()}")
     print(f"Python: {platform.python_version()}")
     print(f"CPU Cores: {os.cpu_count()}")

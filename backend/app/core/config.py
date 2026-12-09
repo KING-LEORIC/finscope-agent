@@ -58,7 +58,7 @@ class Settings(BaseSettings):
 
     @property
     def raw_csv_path(self) -> Path:
-        return self.resolved_data_root / "raw" / "dart_financials_2025_all.csv"
+        return self.resolved_data_root / "raw" / "dart_financials_2025_enriched.csv"
 
     @property
     def processed_dir(self) -> Path:

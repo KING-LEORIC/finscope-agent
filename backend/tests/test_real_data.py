@@ -14,9 +14,9 @@ from app.data.loader import sha256_file
 
 pytestmark = pytest.mark.real_data
 
-DATASET_HASH = "e60bb9896888cf0cb669f574268ad809c7dc1e3b1fed8fdf493b352ac2c1e684"
+DATASET_HASH = "807dedd44e1d0055487765532c75f4c912e5b76fc36aa71d7e6798334d891210"
 
-ROW_COUNT = 502819
+ROW_COUNT = 503190
 COMPANY_COUNT = 2791
 SAMSUNG = "00126380"
 
@@ -61,7 +61,7 @@ UNIT_SAMPLES = [
     ("01041828", 286966, "JPY", "34026611684"),
 ]
 
-EXPECTED_CURRENCIES = {"KRW": 499181, "USD": 1885, "CNY": 1393, "JPY": 360}
+EXPECTED_CURRENCIES = {"KRW": 499550, "USD": 1885, "CNY": 1395, "JPY": 360}
 
 EXPECTED_CURRENCY_COMPANIES = {"KRW": 2768, "USD": 12, "CNY": 9, "JPY": 2}
 
@@ -163,7 +163,7 @@ def test_source_integrity(settings, report):
 
         assert len(datasets) == 1
         assert tuple(datasets[0]) == (
-            "dart_financials_2025_all.csv",
+            "dart_financials_2025_enriched.csv",
             DATASET_HASH,
             2025,
             ROW_COUNT,
@@ -220,7 +220,7 @@ def test_quality_report(report):
     assert seed["as_of_date"] == "2026-12-04"
     assert seed["record_count"] == 2772
     assert seed["matched_companies"] == 2602
-    assert seed["matched_rows"] == 472900
+    assert seed["matched_rows"] == 473201
     assert seed["unmatched_companies"] == 189
     assert seed["unmatched_listings"] == 170
 
@@ -274,7 +274,7 @@ def test_current_listed_snapshot(settings, repo):
 
         if tuple(snapshot[0]) == ("CSV", "2026-12-04"):
             assert len(expected) == 2602
-            assert matched_rows == 472900
+            assert matched_rows == 473201
 
         excluded = conn.execute(
             """
