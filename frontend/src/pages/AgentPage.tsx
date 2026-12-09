@@ -1,6 +1,6 @@
-// 세션 메모리 기반 대화 이력, 탐색 화면 전달 질문 자동 실행 및 근거 모달 관리 목적
+// 영속 세션 동기화, 탐색 화면 전달 질문 자동 실행 및 근거 모달 관리 목적
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 // Agent 질의 API 호출 및 허용 패널 분기 헬퍼 참조 목적
 import { agentPanels, apiClient, findValue } from '../api/client';
 // 요청 취소·stale 방어 훅 사용 목적
@@ -10,26 +10,37 @@ import { FinanceTable } from '../components/FinanceTable';
 import { MetricCard } from '../components/MetricCard';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
+import type { DesignTheme } from '../components/Layout';
 // 정밀 문자열 포맷터 및 단위 타입 참조 목적
 import { type DisplayScale, formatPeriodLabel, formatValue } from '../utils/formatters';
+// localStorage 기반 채팅 세션 저장·복원 유틸리티 참조 목적
+import {
+  type ChatEntry,
+  type ChatSession,
+  appendEntryToSession,
+  deleteSession,
+  getActiveSessionId,
+  loadSessions,
+  setActiveSessionId,
+  subscribeChatHistory,
+} from '../utils/chatHistory';
 // 계약 타입 참조 목적
 import type { AgentRequest, AgentResponse, Context, Key } from '../api/types';
 
 /**
- * 자연어 질의 및 탐색 화면 전달 질문 자동 실행, 콤마·단위 전환과 상태별 패널 조합을 렌더링하는 AI Agent 페이지
+- 새 채팅·채팅 기록 복원(localStorage)과 탐색 화면 질문 자동 실행을 지원하는 AI Agent 페이지
  */
-
-type ChatEntry = {
-  id: number;
-  question: string;
-  response?: AgentResponse;
-  error?: string;
-};
 
 type AgentPageProps = {
   selectedCodes: string[];
   onToggleSelect: (corpCode: string) => void;
 };
+
+type AgentLocationState = {
+  pendingQuestion?: string;
+  newChat?: number;
+  selectSessionId?: string;
+} | null;
 
 const DETAIL_KEYS: Array<{ key: Key; label: string }> = [
   { key: 'revenue', label: '매출액' },
@@ -55,63 +66,139 @@ const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
 ];
 
 /**
- * 세션 대화 이력, 탐색 화면 전달 질문 자동 실행 및 금액 단위 전환 지원 렌더링
+- 세션 저장소 연동, 시안 A~D 내부 기록 패널 및 시안 E 사이드바 동기화 지원 렌더링
  */
 export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
+  const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
+  const theme: DesignTheme = outlet?.theme ?? 'a';
   const location = useLocation();
   const navigate = useNavigate();
-  const pendingQuestion = (location.state as { pendingQuestion?: string } | null)?.pendingQuestion;
+  const locState = (location.state as AgentLocationState) ?? null;
+  const pendingQuestion = locState?.pendingQuestion;
 
+  const [sessions, setSessions] = useState<ChatSession[]>(() => loadSessions());
+  const [activeSessionId, setLocalActiveSessionId] = useState<string | null>(() => {
+    if (pendingQuestion || locState?.newChat) return null;
+    if (locState?.selectSessionId) return locState.selectSessionId;
+    return getActiveSessionId() ?? loadSessions()[0]?.id ?? null;
+  });
+  const [historyOpen, setHistoryOpen] = useState(true);
   const [question, setQuestion] = useState('');
-  const [history, setHistory] = useState<ChatEntry[]>([]);
-  const [context, setContext] = useState<Context>({ corp_codes: selectedCodes.slice(0, 5), last_intent: null });
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [displayScale, setDisplayScale] = useState<DisplayScale>('base');
-  const pendingQuestionRef = useRef<string | null>(null);
+
+  const pendingRequestRef = useRef<{
+    question: string;
+    sessionId: string | null;
+    corpCodes: string[];
+  } | null>(null);
 
   const agentApi = useApi<[AgentRequest], AgentResponse>((req, signal) => apiClient.agent(req, signal));
 
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const history: ChatEntry[] = activeSession?.entries ?? [];
+  const context: Context = activeSession?.context ?? { corp_codes: selectedCodes.slice(0, 5), last_intent: null };
+
+  useEffect(() => {
+    return subscribeChatHistory(() => {
+      setSessions(loadSessions());
+      setLocalActiveSessionId(getActiveSessionId());
+    });
+  }, []);
+
   const submitQuestion = useCallback(
-    (rawQuestion: string) => {
+    (rawQuestion: string, options?: { forceNew?: boolean }) => {
       const trimmed = rawQuestion.trim();
       if (!trimmed || agentApi.state.kind === 'loading') return;
 
-      pendingQuestionRef.current = trimmed;
+      const useNew = options?.forceNew || !activeSessionId;
+      const reqContext: Context = useNew
+        ? { corp_codes: selectedCodes.slice(0, 5), last_intent: null }
+        : context;
+
+      pendingRequestRef.current = {
+        question: trimmed,
+        sessionId: useNew ? null : activeSessionId,
+        corpCodes: reqContext.corp_codes,
+      };
       setQuestion('');
-      void agentApi.execute({ question: trimmed, context });
+      void agentApi.execute({ question: trimmed, context: reqContext });
     },
-    [agentApi.execute, agentApi.state.kind, context]
+    [activeSessionId, agentApi.execute, agentApi.state.kind, context, selectedCodes]
   );
 
-  // 탐색 화면에서 질문을 들고 넘어온 경우 도착 즉시 자동 실행
+  // 시안 E 사이드바의 '새 채팅'·세션 선택 또는 탐색 화면 질문 전달 처리
   useEffect(() => {
-    if (pendingQuestion && pendingQuestion.trim()) {
-      submitQuestion(pendingQuestion);
+    if (locState?.newChat) {
+      setActiveSessionId(null);
+      setLocalActiveSessionId(null);
+      setQuestion('');
+      navigate(location.pathname, { replace: true, state: null });
+      return;
     }
-  }, [pendingQuestion, submitQuestion]);
 
-  // useApi 상태 확정 시 대화 이력·문맥 갱신 및 location.state 정리(새로고침 중복 실행 방지)
+    if (locState?.selectSessionId) {
+      setActiveSessionId(locState.selectSessionId);
+      setLocalActiveSessionId(locState.selectSessionId);
+      navigate(location.pathname, { replace: true, state: null });
+      return;
+    }
+
+    if (pendingQuestion && pendingQuestion.trim() && !pendingRequestRef.current) {
+      // 탐색 화면 질문 진입 시 기존 대화를 보존하기 위해 새 채팅 세션으로 실행
+      submitQuestion(pendingQuestion, { forceNew: true });
+    }
+  }, [locState?.newChat, locState?.selectSessionId, location.pathname, navigate, pendingQuestion, submitQuestion]);
+
+  // useApi 상태 확정 시 localStorage 세션 갱신 및 location.state 정리(새로고침 중복 실행 방지)
   useEffect(() => {
-    const asked = pendingQuestionRef.current;
-    if (!asked) return;
+    const pending = pendingRequestRef.current;
+    if (!pending) return;
 
     if (agentApi.state.kind === 'success') {
       const res = agentApi.state.data;
-      setContext(res.context);
-      setHistory((prev) => [...prev, { id: Date.now(), question: asked, response: res }]);
-      pendingQuestionRef.current = null;
+      const saved = appendEntryToSession(
+        pending.sessionId,
+        { id: Date.now(), question: pending.question, response: res, createdAt: new Date().toISOString() },
+        res.context,
+        pending.corpCodes
+      );
+      setLocalActiveSessionId(saved.id);
+      pendingRequestRef.current = null;
       if (pendingQuestion) {
         navigate(location.pathname, { replace: true, state: null });
       }
     } else if (agentApi.state.kind === 'error') {
       const message = agentApi.state.message;
-      setHistory((prev) => [...prev, { id: Date.now(), question: asked, error: message }]);
-      pendingQuestionRef.current = null;
+      const saved = appendEntryToSession(
+        pending.sessionId,
+        { id: Date.now(), question: pending.question, error: message, createdAt: new Date().toISOString() },
+        null,
+        pending.corpCodes
+      );
+      setLocalActiveSessionId(saved.id);
+      pendingRequestRef.current = null;
       if (pendingQuestion) {
         navigate(location.pathname, { replace: true, state: null });
       }
     }
   }, [agentApi.state, location.pathname, navigate, pendingQuestion]);
+
+  const handleStartNewChat = () => {
+    setActiveSessionId(null);
+    setLocalActiveSessionId(null);
+    setQuestion('');
+  };
+
+  const handleSelectSession = (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    setLocalActiveSessionId(sessionId);
+  };
+
+  const handleDeleteSession = (e: React.MouseEvent, sessionId: string) => {
+    e.stopPropagation();
+    deleteSession(sessionId);
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,181 +215,278 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
           </p>
         </div>
 
-        <div
-          role="group"
-          aria-label="금액 표시 단위 선택"
-          className="flex items-center rounded-lg border p-0.5"
-          style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
-        >
-          {SCALE_OPTIONS.map((opt) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {theme !== 'e' && (
             <button
-              key={opt.id}
               type="button"
-              onClick={() => setDisplayScale(opt.id)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
-                displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
-              }`}
+              onClick={() => setHistoryOpen((prev) => !prev)}
+              className="fs-input rounded-lg px-3 py-1.5 text-xs font-medium hover:opacity-80"
             >
-              {opt.label}
+              {historyOpen ? '기록 패널 닫기' : `채팅 기록 (${sessions.length})`}
             </button>
-          ))}
+          )}
+          <button
+            type="button"
+            onClick={handleStartNewChat}
+            className="fs-btn-primary rounded-lg px-3.5 py-1.5 text-xs font-semibold"
+          >
+            + 새 채팅
+          </button>
+
+          <div
+            role="group"
+            aria-label="금액 표시 단위 선택"
+            className="flex items-center rounded-lg border p-0.5"
+            style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+          >
+            {SCALE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDisplayScale(opt.id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                  displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="fs-card flex flex-col gap-2 p-4 sm:flex-row">
-        <input
-          type="text"
-          maxLength={1000}
-          value={question}
-          onChange={(e) => setQuestion(e.target.value)}
-          placeholder="예: 최근 3기간 영업이익이 계속 감소한 기업을 찾아줘"
-          aria-label="AI Agent 질문 입력"
-          className="fs-input flex-1 rounded-md px-3 py-2 text-sm"
-        />
-        <button
-          type="submit"
-          disabled={agentApi.state.kind === 'loading' || !question.trim()}
-          className="fs-btn-primary rounded-md px-5 py-2 text-sm font-medium disabled:opacity-50"
-        >
-          {agentApi.state.kind === 'loading' ? '분석 중...' : '질문하기'}
-        </button>
-      </form>
+      <div
+        className={
+          theme !== 'e' && historyOpen
+            ? 'grid grid-cols-1 gap-6 lg:grid-cols-[240px_1fr] lg:items-start'
+            : 'space-y-6'
+        }
+      >
+        {theme !== 'e' && historyOpen && (
+          <aside className="fs-card space-y-3 p-3.5 lg:sticky lg:top-20">
+            <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--fs-border)' }}>
+              <span className="text-xs font-bold">채팅 기록 ({sessions.length})</span>
+              <button
+                type="button"
+                onClick={handleStartNewChat}
+                className="text-xs font-semibold text-indigo-600 hover:underline"
+              >
+                + 새 채팅
+              </button>
+            </div>
 
-      {agentApi.state.kind === 'loading' && (
-        <div role="status" className="fs-card p-6 text-center text-sm text-slate-600">
-          AI Agent가 재무 데이터를 분석하고 있습니다...
-        </div>
-      )}
+            {sessions.length === 0 ? (
+              <p className="fs-muted py-4 text-center text-xs">저장된 대화가 없습니다.</p>
+            ) : (
+              <ul className="max-h-[60vh] space-y-1 overflow-y-auto pr-1">
+                {sessions.map((s) => {
+                  const isActive = s.id === activeSessionId;
+                  return (
+                    <li
+                      key={s.id}
+                      onClick={() => handleSelectSession(s.id)}
+                      className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition-colors ${
+                        isActive ? 'fs-btn-primary font-semibold' : 'hover:bg-slate-100/80'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate">{s.title}</p>
+                        <p className={`text-[10px] ${isActive ? 'text-white/80' : 'fs-muted'}`}>
+                          질문 {s.entries.length}건
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`${s.title} 삭제`}
+                        onClick={(e) => handleDeleteSession(e, s.id)}
+                        className={`shrink-0 rounded px-1 text-xs opacity-0 transition-opacity group-hover:opacity-100 ${
+                          isActive ? 'text-white/80 hover:text-white' : 'text-slate-400 hover:text-red-500'
+                        }`}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </aside>
+        )}
 
-      {agentApi.state.kind === 'error' && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-          요청 오류: {agentApi.state.message}
-        </div>
-      )}
+        <div className="min-w-0 space-y-6">
+          <form onSubmit={handleSubmit} className="fs-card flex flex-col gap-2 p-4 sm:flex-row">
+            <input
+              type="text"
+              maxLength={1000}
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="예: 최근 3기간 영업이익이 계속 감소한 기업을 찾아줘"
+              aria-label="AI Agent 질문 입력"
+              className="fs-input flex-1 rounded-md px-3 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={agentApi.state.kind === 'loading' || !question.trim()}
+              className="fs-btn-primary rounded-md px-5 py-2 text-sm font-medium disabled:opacity-50"
+            >
+              {agentApi.state.kind === 'loading' ? '분석 중...' : '질문하기'}
+            </button>
+          </form>
 
-      <div className="space-y-6">
-        {history.map((item) => {
-          if (item.error) {
-            return (
-              <div key={item.id} className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                <p className="font-semibold">질문: {item.question}</p>
-                <p className="mt-1">오류: {item.error}</p>
-              </div>
-            );
-          }
-          const res = item.response;
-          if (!res) return null;
+          {agentApi.state.kind === 'loading' && (
+            <div role="status" className="fs-card p-6 text-center text-sm text-slate-600">
+              AI Agent가 재무 데이터를 분석하고 있습니다...
+            </div>
+          )}
 
-          const badge = STATUS_BADGE[res.status];
-          const panels = agentPanels(res);
+          {agentApi.state.kind === 'error' && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              요청 오류: {agentApi.state.message}
+            </div>
+          )}
 
-          return (
-            <article key={item.id} className="fs-card space-y-4 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
-                <p className="font-semibold">Q. {item.question}</p>
-                <div className="flex items-center gap-2">
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{res.intent}</span>
-                  <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.style}`}>
-                    {badge.label}
-                  </span>
-                </div>
-              </div>
+          {history.length === 0 && agentApi.state.kind !== 'loading' && (
+            <div className="fs-card fs-muted p-8 text-center text-sm">
+              새 대화를 시작할 준비가 되었습니다. 기업 검색, 상세 조회, 비교나 수익성 분석을 질문해 보세요.
+            </div>
+          )}
 
-              <p className="text-sm">{res.message}</p>
+          <div className="space-y-6">
+            {history.map((item) => {
+              if (item.error) {
+                return (
+                  <div key={item.id} className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                    <p className="font-semibold">질문: {item.question}</p>
+                    <p className="mt-1">오류: {item.error}</p>
+                  </div>
+                );
+              }
+              const res = item.response;
+              if (!res) return null;
 
-              {panels.includes('search') && res.search && (
-                <div className="space-y-2">
-                  <p className="fs-muted text-xs">
-                    전체 {res.search.total}건 중 {res.search.rows.length}건 표시
-                    {res.analysis ? ` · 분석 대상(${res.analysis.corp_codes.join(', ')})` : ''}
-                  </p>
-                  <FinanceTable
-                    rows={res.search.rows}
-                    period={res.search.applied.period}
-                    selectedCodes={selectedCodes}
-                    scale={displayScale}
-                    onToggleSelect={onToggleSelect}
-                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                  />
-                </div>
-              )}
+              const badge = STATUS_BADGE[res.status];
+              const panels = agentPanels(res);
 
-              {panels.includes('detail') && res.detail && (
-                <div className="space-y-3">
-                  <p className="text-sm font-semibold">
-                    {res.detail.company.corp_name} ({res.detail.company.stock_code}) · {res.detail.company.fs_div}/
-                    {res.detail.company.currency}
-                  </p>
-                  <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                    {DETAIL_KEYS.map((dk) => (
-                      <MetricCard
-                        key={dk.key}
-                        label={dk.label}
+              return (
+                <article key={item.id} className="fs-card space-y-4 p-5">
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
+                    style={{ borderColor: 'var(--fs-border)' }}
+                  >
+                    <p className="font-semibold">Q. {item.question}</p>
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{res.intent}</span>
+                      <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.style}`}>
+                        {badge.label}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-sm">{res.message}</p>
+
+                  {panels.includes('search') && res.search && (
+                    <div className="space-y-2">
+                      <p className="fs-muted text-xs">
+                        전체 {res.search.total}건 중 {res.search.rows.length}건 표시
+                        {res.analysis ? ` · 분석 대상(${res.analysis.corp_codes.join(', ')})` : ''}
+                      </p>
+                      <FinanceTable
+                        rows={res.search.rows}
+                        period={res.search.applied.period}
+                        selectedCodes={selectedCodes}
                         scale={displayScale}
-                        item={findValue([...res.detail!.accounts, ...res.detail!.metrics], dk.key, 'current')}
+                        onToggleSelect={onToggleSelect}
                         onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
                       />
-                    ))}
-                  </div>
-                </div>
-              )}
+                    </div>
+                  )}
 
-              {panels.includes('comparison') && res.comparison && (
-                <div className="overflow-x-auto rounded border" style={{ borderColor: 'var(--fs-border)' }}>
-                  <table className="min-w-full divide-y text-xs" style={{ borderColor: 'var(--fs-border)' }}>
-                    <thead className="fs-subtle">
-                      <tr>
-                        <th className="px-3 py-2 text-left">기업 ({formatPeriodLabel(res.comparison.period)})</th>
-                        <th className="px-3 py-2 text-right">매출액</th>
-                        <th className="px-3 py-2 text-right">영업이익률</th>
-                        <th className="px-3 py-2 text-right">부채비율</th>
-                        <th className="px-3 py-2 text-right">ROE</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y" style={{ borderColor: 'var(--fs-border)' }}>
-                      {res.comparison.companies.map((d) => {
-                        const vals = [...d.accounts, ...d.metrics];
-                        const p = res.comparison!.period;
-                        return (
-                          <tr key={d.company.corp_code}>
-                            <td className="px-3 py-2 font-medium">{d.company.corp_name}</td>
-                            <td className="fs-num px-3 py-2 text-right font-mono">{formatValue(findValue(vals, 'revenue', p), displayScale)}</td>
-                            <td className="fs-num px-3 py-2 text-right font-mono">{formatValue(findValue(vals, 'operating_margin', p), displayScale)}</td>
-                            <td className="fs-num px-3 py-2 text-right font-mono">{formatValue(findValue(vals, 'debt_ratio', p), displayScale)}</td>
-                            <td className="fs-num px-3 py-2 text-right font-mono">{formatValue(findValue(vals, 'roe', p), displayScale)}</td>
+                  {panels.includes('detail') && res.detail && (
+                    <div className="space-y-3">
+                      <p className="text-sm font-semibold">
+                        {res.detail.company.corp_name} ({res.detail.company.stock_code}) · {res.detail.company.fs_div}/
+                        {res.detail.company.currency}
+                      </p>
+                      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                        {DETAIL_KEYS.map((dk) => (
+                          <MetricCard
+                            key={dk.key}
+                            label={dk.label}
+                            scale={displayScale}
+                            item={findValue([...res.detail!.accounts, ...res.detail!.metrics], dk.key, 'current')}
+                            onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {panels.includes('comparison') && res.comparison && (
+                    <div className="overflow-x-auto rounded border" style={{ borderColor: 'var(--fs-border)' }}>
+                      <table className="min-w-full divide-y text-xs" style={{ borderColor: 'var(--fs-border)' }}>
+                        <thead className="fs-subtle">
+                          <tr>
+                            <th className="px-3 py-2 text-left">기업 ({formatPeriodLabel(res.comparison.period)})</th>
+                            <th className="px-3 py-2 text-right">매출액</th>
+                            <th className="px-3 py-2 text-right">영업이익률</th>
+                            <th className="px-3 py-2 text-right">부채비율</th>
+                            <th className="px-3 py-2 text-right">ROE</th>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                        </thead>
+                        <tbody className="divide-y" style={{ borderColor: 'var(--fs-border)' }}>
+                          {res.comparison.companies.map((d) => {
+                            const vals = [...d.accounts, ...d.metrics];
+                            const p = res.comparison!.period;
+                            return (
+                              <tr key={d.company.corp_code}>
+                                <td className="px-3 py-2 font-medium">{d.company.corp_name}</td>
+                                <td className="fs-num px-3 py-2 text-right font-mono">
+                                  {formatValue(findValue(vals, 'revenue', p), displayScale)}
+                                </td>
+                                <td className="fs-num px-3 py-2 text-right font-mono">
+                                  {formatValue(findValue(vals, 'operating_margin', p), displayScale)}
+                                </td>
+                                <td className="fs-num px-3 py-2 text-right font-mono">
+                                  {formatValue(findValue(vals, 'debt_ratio', p), displayScale)}
+                                </td>
+                                <td className="fs-num px-3 py-2 text-right font-mono">
+                                  {formatValue(findValue(vals, 'roe', p), displayScale)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
 
-              {panels.includes('analysis') && res.analysis && (
-                <AnalysisPanel
-                  analysis={res.analysis}
-                  scale={displayScale}
-                  onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                />
-              )}
+                  {panels.includes('analysis') && res.analysis && (
+                    <AnalysisPanel
+                      analysis={res.analysis}
+                      scale={displayScale}
+                      onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                    />
+                  )}
 
-              {res.suggestions.length > 0 && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {res.suggestions.map((s, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => submitQuestion(s)}
-                      className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50"
-                    >
-                      {s}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </article>
-          );
-        })}
+                  {res.suggestions.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {res.suggestions.map((s, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => submitQuestion(s)}
+                          className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50"
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       <EvidenceModal
@@ -315,5 +499,5 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 }
 
 /**
- * 탐색 화면에서 넘어온 질의를 자동 실행하고 결과 표·카드·분석 문장 전체에 콤마·단위 전환을 적용한 Agent 페이지
+- 시안 A~D 내부 채팅 기록 패널과 시안 E 사이드바 연동을 모두 지원하는 영속형 AI Agent 페이지
  */
