@@ -144,9 +144,14 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
       return;
     }
 
-    if (pendingQuestion && pendingQuestion.trim() && !pendingRequestRef.current) {
-      // 탐색 화면 질문 진입 시 기존 대화를 보존하기 위해 새 채팅 세션으로 실행
-      submitQuestion(pendingQuestion, { forceNew: true });
+    if (pendingQuestion && pendingQuestion.trim()) {
+      // React StrictMode 이중 마운트 시 첫 요청이 abort되어 로딩에 갇히지 않도록 0ms 지연 후 실행
+      const timer = window.setTimeout(() => {
+        if (!pendingRequestRef.current) {
+          submitQuestion(pendingQuestion, { forceNew: true });
+        }
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, [locState?.newChat, locState?.selectSessionId, location.pathname, navigate, pendingQuestion, submitQuestion]);
 
@@ -499,5 +504,5 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 }
 
 /**
-- 시안 A~D 내부 채팅 기록 패널과 시안 E 사이드바 연동을 모두 지원하는 영속형 AI Agent 페이지
+- StrictMode 이중 마운트 로딩 갇힘을 방지하고 시안 A~E 채팅 기록 연동을 지원하는 영속형 AI Agent 페이지
  */
