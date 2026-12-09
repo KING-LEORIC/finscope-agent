@@ -284,6 +284,27 @@ def test_sds_case_02_debt_ratio_lte(router_repo: FakeRepository, empty_ctx: Cont
     assert p.search_request["filters"] == [{"key": "debt_ratio", "op": "lte", "value": "100"}]
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "부채 비율이 50% 이하인 기업들을 보여줘",
+        "부채비율은 50 % 이하인 기업 찾아줘",
+    ],
+)
+def test_ratio_filter_accepts_spaces_and_korean_particles(
+    router_repo, empty_ctx, question
+):
+    """구어체에서 붙은 조사와 지표명 안의 공백을 검색 조건으로 해석한다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent) == ("READY", "SEARCH")
+    assert result.search_request is not None
+    assert result.search_request["filters"] == [
+        {"key": "debt_ratio", "op": "lte", "value": "50"}
+    ]
+    assert result.search_request["sort"]["key"] == "debt_ratio"
+
+
 def test_sds_case_03_and_conditions_and_vague_ref(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
