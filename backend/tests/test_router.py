@@ -483,6 +483,27 @@ def test_sds_case_15_compare_valid_and_incompatible(
     assert diff_fs.state == "NEED_CLARIFICATION"
 
 
+@pytest.mark.parametrize(
+    ("question", "period", "needs_analysis"),
+    [
+        ("삼성전자와 SK하이닉스의 재무 상태를 비교하고 차이점을 분석해 줘.", "current", True),
+        ("삼성전자와 SK하이닉스의 재무상태를 비교한 뒤 차이점을 설명해줘", "current", True),
+        ("전기 삼성전자와 SK하이닉스의 실적을 비교해서 차이를 요약해 주세요.", "previous", True),
+        ("삼성전자와 SK하이닉스의 재무 현황 비교해 줘", "current", False),
+    ],
+)
+def test_compare_question_extracts_companies_before_analysis_request(
+    router_repo, empty_ctx, question, period, needs_analysis
+):
+    """요청 문구를 기업명에서 분리하되 기간과 분석 의도는 그대로 전달한다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent) == ("READY", "COMPARE")
+    assert result.corp_codes == ("00126380", "00164779")
+    assert result.period == period
+    assert result.needs_analysis is needs_analysis
+
+
 def test_sds_case_16_compare_single_company(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
