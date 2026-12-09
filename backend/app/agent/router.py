@@ -111,8 +111,10 @@ _UNSUPPORTED_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 _METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
     ("영업이익률", "operating_margin"),
+    ("영업이익율", "operating_margin"),  # 구어 검색에서 쓰이는 표기를 같은 지표로 연결한다.
     ("operating_margin", "operating_margin"),
     ("순이익률", "net_margin"),
+    ("순이익율", "net_margin"),
     ("net_margin", "net_margin"),
     ("부채비율", "debt_ratio"),
     ("debt_ratio", "debt_ratio"),
