@@ -87,6 +87,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [displayScale, setDisplayScale] = useState<DisplayScale>('base');
 
+  const handledNavKeyRef = useRef<string | null>(null);
   const pendingRequestRef = useRef<{
     question: string;
     sessionId: string | null;
@@ -144,18 +145,26 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
       return;
     }
 
-    if (pendingQuestion && pendingQuestion.trim()) {
-      // React StrictMode 이중 마운트 시 첫 요청이 abort되어 로딩에 갇히지 않도록 0ms 지연 후 실행
+    if (pendingQuestion && pendingQuestion.trim() && handledNavKeyRef.current !== location.key) {
+      // StrictMode 이중 마운트 및 응답 후 재실행 중복을 막기 위해 location.key당 1회만 실행 후 state 즉시 정리
       const timer = window.setTimeout(() => {
-        if (!pendingRequestRef.current) {
-          submitQuestion(pendingQuestion, { forceNew: true });
-        }
+        handledNavKeyRef.current = location.key;
+        submitQuestion(pendingQuestion, { forceNew: true });
+        navigate(location.pathname, { replace: true, state: null });
       }, 0);
       return () => window.clearTimeout(timer);
     }
-  }, [locState?.newChat, locState?.selectSessionId, location.pathname, navigate, pendingQuestion, submitQuestion]);
+  }, [
+    locState?.newChat,
+    locState?.selectSessionId,
+    location.key,
+    location.pathname,
+    navigate,
+    pendingQuestion,
+    submitQuestion,
+  ]);
 
-  // useApi 상태 확정 시 localStorage 세션 갱신 및 location.state 정리(새로고침 중복 실행 방지)
+  // useApi 상태 확정 시 localStorage 세션 갱신
   useEffect(() => {
     const pending = pendingRequestRef.current;
     if (!pending) return;
@@ -170,9 +179,6 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
       );
       setLocalActiveSessionId(saved.id);
       pendingRequestRef.current = null;
-      if (pendingQuestion) {
-        navigate(location.pathname, { replace: true, state: null });
-      }
     } else if (agentApi.state.kind === 'error') {
       const message = agentApi.state.message;
       const saved = appendEntryToSession(
@@ -183,11 +189,8 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
       );
       setLocalActiveSessionId(saved.id);
       pendingRequestRef.current = null;
-      if (pendingQuestion) {
-        navigate(location.pathname, { replace: true, state: null });
-      }
     }
-  }, [agentApi.state, location.pathname, navigate, pendingQuestion]);
+  }, [agentApi.state]);
 
   const handleStartNewChat = () => {
     setActiveSessionId(null);
@@ -268,7 +271,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
         }
       >
         {theme !== 'e' && historyOpen && (
-          <aside className="fs-card space-y-3 p-3.5 lg:sticky lg:top-20">
+          <aside className={`fs-card space-y-3 p-3.5 lg:sticky ${theme === 'd' ? 'lg:top-20' : 'lg:top-28'}`}>
             <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--fs-border)' }}>
               <span className="text-xs font-bold">채팅 기록 ({sessions.length})</span>
               <button
@@ -504,5 +507,5 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 }
 
 /**
-- StrictMode 이중 마운트 로딩 갇힘을 방지하고 시안 A~E 채팅 기록 연동을 지원하는 영속형 AI Agent 페이지
+- 헤더 높이별 sticky 오프셋 보정 및 라우트 진입 1회 실행을 보장한 영속형 AI Agent 페이지
  */
