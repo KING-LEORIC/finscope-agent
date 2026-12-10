@@ -3,6 +3,7 @@
 import re
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from operator import eq, ge, gt, itemgetter, le, lt
+from statistics import median
 from typing import cast
 
 from app.core.internal_models import (
@@ -11,6 +12,7 @@ from app.core.internal_models import (
     DetailResult,
     Filter,
     Key,
+    Median,
     MetricKey,
     ScreenIndex,
     SearchRequest,
@@ -27,7 +29,7 @@ from app.finance.trends import build_series, matches_trend
 _CODE_QUERY = re.compile(r"[0-9]{8}|[a-z0-9]{6}")
 _CHART_KEYS = ("revenue", "operating_income")
 _COMPARE = {"gte": ge, "lte": le, "eq": eq, "gt": gt, "lt": lt}
-_AVERAGE_CONTEXT = Context(prec=50, rounding=ROUND_HALF_UP)
+_AGGREGATE_CONTEXT = Context(prec=50, rounding=ROUND_HALF_UP)
 
 
 def build_detail(bundle: AccountBundle) -> DetailResult:
@@ -93,8 +95,8 @@ def search(index: ScreenIndex, request: SearchRequest) -> SearchResult:
             matches.append((rank, row))
             warnings.update(dict.fromkeys(detail.warnings))
 
-    # 기업코드 순으로 집계한 뒤 정렬·분할해 평균이 페이지와 정렬 선택에 영향받지 않게 한다.
-    averages = _averages(tuple(row for _, row in matches))
+    # 필터를 통과한 모든 기업이 집계 대상이다. 화면에 표시할 행은 집계한 뒤 정렬하고 자른다.
+    averages, medians = _aggregate_metrics(tuple(row for _, row in matches))
     # 안정 정렬로 같은 값의 기업코드 순서를 유지하고 결측은 양 방향 모두 뒤에 둔다.
     ranked = sorted(
         (item for item in matches if item[0] is not None),
@@ -116,6 +118,7 @@ def search(index: ScreenIndex, request: SearchRequest) -> SearchResult:
         rows=tuple(ordered[start : start + page_size]),
         averages=averages,
         warnings=tuple(warnings),
+        medians=medians,
     )
 
 
@@ -149,9 +152,12 @@ def _matches_conditions(
     return None if missing else True
 
 
-def _averages(rows: tuple[SearchRow, ...]) -> tuple[Average, ...]:
-    """필터 통과 집합에서 지표별 유효값만 모아 50자리 Decimal 평균을 구한다."""
+def _aggregate_metrics(
+    rows: tuple[SearchRow, ...],
+) -> tuple[tuple[Average, ...], tuple[Median, ...]]:
+    """같은 지표별 유효 표본에서 50자리 Decimal 평균과 중앙값을 구한다."""
     keys = cast(tuple[MetricKey, ...], METRIC_KEYS)
+    # 평균과 중앙값은 같은 표본으로 계산한다. 기업마다 누락된 지표가 달라 표본 수는 지표별로 센다.
     samples: dict[Key, list[Decimal]] = {key: [] for key in keys}
     for row in rows:
         for point in row.values:
@@ -159,14 +165,16 @@ def _averages(rows: tuple[SearchRow, ...]) -> tuple[Average, ...]:
             if point.key in samples and amount is not None:
                 samples[point.key].append(amount)
 
-    with localcontext(_AVERAGE_CONTEXT):
-        return tuple(
-            Average(
-                key,
-                sum(samples[key], Decimal(0)) / len(samples[key])
-                if samples[key]
-                else None,
-                len(samples[key]),
-            )
-            for key in keys
-        )
+    averages = []
+    medians = []
+    # Decimal 원값을 유지한다. 짝수 표본의 중앙값을 계산할 때도 기존 집계 정밀도를 적용한다.
+    with localcontext(_AGGREGATE_CONTEXT):
+        for key in keys:
+            values = samples[key]
+            count = len(values)
+            average_value = sum(values, Decimal(0)) / count if count else None
+            # 홀수는 가운데 값, 짝수는 가운데 두 값의 평균이다. 표본이 없으면 None을 반환한다.
+            median_value = median(values) if count else None
+            averages.append(Average(key, average_value, count))
+            medians.append(Median(key, median_value, count))
+    return tuple(averages), tuple(medians)
