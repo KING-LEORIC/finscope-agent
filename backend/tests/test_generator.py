@@ -12,6 +12,7 @@ from app.core.errors import LLMInvalidOutputError, LLMProviderError, LLMTimeoutE
 from app.core.internal_models import AnalysisFacts
 from app.core.protocols import LLMClient
 from app.core.semantic_rules import UNIT_WARNING
+from app.finance.comparison import compare_financials
 from app.finance.service import FinanceService
 from app.llm.generator import DefaultReportGenerator
 
@@ -340,6 +341,96 @@ def test_generate_passes_comparison_and_search_total_without_recalculating(
     assert result.mode == "llm"
     assert result.sections[0].evidence_ids == difference.evidence_ids
     assert "PERIOD_BASIS_UNVERIFIED" in result.warnings
+
+
+def test_group_comparison_covers_every_company_and_item_in_both_modes(report_facts):
+    """선택 순서나 모델이 선택한 문장 수와 관계없이 모든 비교 항목을 노출한다."""
+    original = report_facts.companies[0]
+    companies = {}
+    # 매출과 영업이익률을 반대 순서로 배치해 규모와 수익성의 순위 차이가 드러나게 한다.
+    for index in range(1, 6):
+        code = f"{index:08d}"
+        accounts = tuple(
+            replace(point, value=Decimal(index), evidence_ids=(f"{code}-revenue",))
+            if (point.key, point.period) == ("revenue", "current")
+            else point
+            for point in original.accounts
+        )
+        metrics = tuple(
+            replace(point, value=Decimal(6 - index), evidence_ids=(f"{code}-margin",))
+            if (point.key, point.period) == ("operating_margin", "current")
+            else point
+            for point in original.metrics
+        )
+        companies[code] = replace(
+            original,
+            company=replace(original.company, corp_code=code),
+            accounts=accounts,
+            metrics=metrics,
+        )
+
+    def generate(codes, client):
+        """선택 순서와 모델 사용 여부만 바꿔 같은 비교 요청을 실행한다."""
+        comparison = compare_financials(
+            {"corp_codes": codes, "period": "current"}, companies.__getitem__
+        )
+        return DefaultReportGenerator(client).generate(
+            AnalysisFacts(comparison.companies, comparison),
+            "선택한 기업들의 재무 상태를 종합적으로 비교해 줘",
+            "current",
+            monotonic() + 10,
+        )
+
+    fallback = generate(list(companies), None)
+    # 모델이 한 문장만 선택해도 비교 본문 전체가 대체 모드와 일치해야 한다.
+    llm = Mock(spec=LLMClient)
+    llm.complete_json.side_effect = lambda messages, _schema, _deadline: _response(
+        _find_fact(messages, "revenue")
+    )
+    modeled = generate(list(reversed(companies)), llm)
+    assert (fallback.mode, modeled.mode) == ("fallback", "llm")
+    assert fallback.sections == modeled.sections
+    overview, *categories = fallback.sections
+    assert len(categories) == 4
+    assert "영업이익률 순위가 앞섭니다." in overview.text
+    assert "영업이익률 순위가 뒤처집니다." in overview.text
+    report_text = " ".join(section.text for section in categories)
+    # 항목 개수뿐 아니라 모든 항목에 각 기업이 실제로 등장하는지 검사한다.
+    assert report_text.count(" · ") == 15
+    for code in companies:
+        assert report_text.count(f"({code})") == 15
+        assert f"{code}-revenue" in overview.evidence_ids
+        assert f"{code}-margin" in overview.evidence_ids
+
+
+def test_group_comparison_reports_ties_and_missing_values(report_facts):
+    """원값이 같은 기업에는 같은 순위를 주고 누락 기업에는 사유를 붙인다."""
+    original = report_facts.companies[0]
+    # 매출이 같은 두 기업에 매출만 빠진 기업을 추가해 순위와 누락 사유를 따로 검증한다.
+    same = replace(original, company=replace(original.company, corp_code="00000002"))
+    missing = replace(
+        original,
+        company=replace(original.company, corp_code="00000003"),
+        accounts=tuple(
+            replace(point, value=None, status="MISSING_AMOUNT")
+            if (point.key, point.period) == ("revenue", "current")
+            else point
+            for point in original.accounts
+        ),
+    )
+    details = {detail.company.corp_code: detail for detail in (original, same, missing)}
+    comparison = compare_financials(
+        {"corp_codes": list(details), "period": "current"}, details.__getitem__
+    )
+    report = DefaultReportGenerator(None).generate(
+        AnalysisFacts(comparison.companies, comparison),
+        "재무 상태 비교",
+        "current",
+        monotonic() + 10,
+    )
+    revenue = report.sections[1].text.split(" 자산총계 · ", 1)[0]
+    assert revenue.count("(1위)") == 2
+    assert "(00000003) 확인 불가(금액 누락)" in revenue
 
 
 def test_generate_uses_valid_three_period_trend_with_separate_scope(report_facts):
