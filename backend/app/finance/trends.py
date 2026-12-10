@@ -1,10 +1,45 @@
-"""계정·지표 시계열을 구성하고 세 기간의 추세 일치 여부를 판정한다."""
+"""계정·지표의 시계열, 직전 기 대비 변화, 세 기간 추세를 다룬다."""
 
+from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import Literal, cast
 
 from app.core.internal_models import Key, Period, Series, Value
 from app.core.semantic_rules import ALL_KEYS, PERIODS
 from app.finance.metrics import normalize_period_label
+
+_CHANGE_CONTEXT = Context(prec=50, rounding=ROUND_HALF_UP)
+
+
+def adjacent_change(previous: Value, selected: Value) -> Decimal | None:
+    """같은 항목의 연속 기수와 양쪽 근거가 확인되면 직전 기 대비 차이를 구한다."""
+    if (
+        previous.key != selected.key
+        or previous.unit != selected.unit
+        or (previous.period, selected.period)
+        not in (("two_back", "previous"), ("previous", "current"))
+    ):
+        return None
+
+    # 슬롯 순서만으로 회계기간을 추정하지 않는다. 원문의 기수도 연속이어야 한다.
+    first = normalize_period_label(previous.period_label)
+    last = normalize_period_label(selected.period_label)
+    if not (isinstance(first, int) and isinstance(last, int) and last == first + 1):
+        return None
+
+    before, after = previous.value, selected.value
+    if (
+        previous.status != "OK"
+        or selected.status != "OK"
+        or before is None
+        or after is None
+        or not before.is_finite()
+        or not after.is_finite()
+        or not previous.evidence_ids
+        or not selected.evidence_ids
+    ):
+        return None
+    with localcontext(_CHANGE_CONTEXT):
+        return after - before
 
 
 def build_series(corp_code: str, values: tuple[Value, ...]) -> tuple[Series, ...]:
