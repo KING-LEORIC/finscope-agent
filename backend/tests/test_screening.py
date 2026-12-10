@@ -251,3 +251,31 @@ def test_average_uses_all_unrounded_values_and_empty_results_keep_warning(
         average.value is None and average.count == 0 for average in empty.averages
     )
     assert UNIT_WARNING in empty.warnings
+
+
+def test_median_uses_filtered_unrounded_samples_across_pages(bundle_factory):
+    """극단값, 결측, 필터 탈락 기업이 섞여도 유효한 전체 검색 표본으로 계산한다."""
+    # KRW 기업 가운데 유효 영업이익률은 3개다. 매출 필터를 적용하면 극단값이 빠져 2개가 남는다.
+    repository = _repository(
+        bundle_factory("00000001", (100, 150, 200), operating_income="15.008"),
+        bundle_factory("00000002", (101, 200, 400), operating_income="15.016"),
+        bundle_factory("00000003", (1, 1, 1), operating_income=100),
+        bundle_factory("00000004", (100, 150, 200), operating_income=None),
+        bundle_factory("00000005", currency="USD"),
+    )
+    service = FinanceService(repository)
+    all_results = service.screen(SearchRequest().to_internal())
+    filters = [{"key": "revenue", "op": "gte", "value": "200"}]
+    first = service.screen(SearchRequest(filters=filters, page_size=1).to_internal())
+    last = service.screen(SearchRequest(filters=filters, page_size=1, page=3).to_internal())
+    empty = service.screen(SearchRequest(currency="JPY").to_internal())
+
+    assert [item.key for item in all_results.medians] == list(METRIC_KEYS)
+    assert (all_results.medians[0].value, all_results.medians[0].count) == (Decimal("7.504"), 3)
+    assert all_results.averages[0].value != all_results.medians[0].value
+    assert first.total == 3
+    assert (first.medians[0].value, first.medians[0].count) == (Decimal("5.629"), 2)
+    # 첫 페이지와 끝 페이지의 기업은 달라도 집계 표본과 중앙값은 동일해야 한다.
+    assert first.rows != last.rows
+    assert first.medians == last.medians
+    assert all(item.value is None and item.count == 0 for item in empty.medians)
