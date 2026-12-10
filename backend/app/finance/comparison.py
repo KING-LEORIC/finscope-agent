@@ -1,7 +1,8 @@
 """동일 보고 기준의 기업을 비교하고 항목별 차이를 계산한다."""
 
 from collections.abc import Callable
-from decimal import ROUND_HALF_UP, Context, localcontext
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import cast
 
 from app.core.errors import IncompatibleBasisError, ValidationDomainError
@@ -20,6 +21,62 @@ from app.core.semantic_rules import ALL_KEYS, UNIT_WARNING
 _BASIS_FIELDS = ("currency", "fs_div", "bsns_year", "reprt_code")
 _COMPARISON_CONTEXT = Context(prec=50, rounding=ROUND_HALF_UP)
 _PERIOD_WARNING = "PERIOD_BASIS_UNVERIFIED"
+
+
+@dataclass(frozen=True)
+class RankedValue:
+    """동일 항목의 기업별 값과 비교 가능한 값 사이에서의 순위."""
+
+    company: CompanyRef
+    point: Value  # 순위 산정에서 제외된 경우에도 원래 상태와 근거를 보존한다.
+    value: Decimal | None  # 순위 산정에 사용할 수 있는 원값만 담는다.
+    rank: int | None  # 유효값이 한 개뿐이면 값은 표시하되 순위를 매기지 않는다.
+
+
+def rank_comparison(comparison: CompareResult) -> dict[Key, tuple[RankedValue, ...]]:
+    """비교가 승인된 기업 전체의 값을 같은 기간과 항목으로 묶어 순위를 매긴다."""
+    # 통화와 보고 기준은 compare_financials에서 검증한다. 기업코드는 동률의 표시 순서를 고정한다.
+    companies = sorted(
+        comparison.companies, key=lambda detail: detail.company.corp_code
+    )
+    values = [
+        (detail.company, _values_for_period(detail, comparison.period))
+        for detail in companies
+    ]
+    return {
+        key: _rank_values([(company, points[key]) for company, points in values])
+        for key in cast(tuple[Key, ...], ALL_KEYS)
+    }
+
+
+def _rank_values(values: list[tuple[CompanyRef, Value]]) -> tuple[RankedValue, ...]:
+    """근거가 있는 값을 Decimal 원값으로 정렬하고 결측 기업도 남긴다."""
+    available: list[tuple[Decimal, CompanyRef, Value]] = []
+    missing = []
+    for company, point in values:
+        if (
+            point.status == "OK"
+            and point.value is not None
+            and point.value.is_finite()
+            and point.evidence_ids
+        ):
+            available.append((point.value, company, point))
+        else:
+            missing.append(RankedValue(company, point, None, None))
+
+    # 표시용으로 반올림하기 전의 Decimal 값으로 정렬한다. 동률이면 1, 1, 3처럼 순위를 매긴다.
+    available.sort(key=lambda item: item[0], reverse=True)
+    ranked = []
+    previous = None
+    rank = 0
+    for index, (value, company, point) in enumerate(available, 1):
+        if value != previous:
+            rank = index
+        ranked.append(
+            RankedValue(company, point, value, rank if len(available) > 1 else None)
+        )
+        previous = value
+    return (*ranked, *missing)
 
 
 def compare_financials(
