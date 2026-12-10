@@ -15,6 +15,7 @@ from app.core.internal_models import (
     AnalysisResult,
     AnalysisSection,
     CompanyRef,
+    CompareResult,
     DetailResult,
     Key,
     Period,
@@ -22,6 +23,7 @@ from app.core.internal_models import (
 from app.core.protocols import LLMClient
 from app.core.schemas import format_amount, format_ratio
 from app.core.semantic_rules import UNIT_WARNING
+from app.finance.comparison import RankedValue, rank_comparison
 from app.finance.trends import matches_trend
 from app.llm.prompts import (
     ANALYSIS_CAUSE_LIMITATION,
@@ -82,6 +84,48 @@ _PRIORITY = {
         )
     )
 }
+_COMPARISON_GROUPS: tuple[tuple[str, tuple[Key, ...]], ...] = (
+    ("규모와 성장", ("revenue", "assets", "equity", "revenue_growth")),
+    (
+        "이익과 수익성",
+        ("operating_income", "net_income", "operating_margin", "net_margin", "roe"),
+    ),
+    (
+        "재무 안정성과 유동성",
+        (
+            "liabilities",
+            "debt_ratio",
+            "current_assets",
+            "current_liabilities",
+            "current_ratio",
+        ),
+    ),
+    ("현금 창출", ("operating_cash_flow",)),
+)
+_OVERVIEW_KEYS: tuple[Key, ...] = (
+    "revenue",
+    "operating_margin",
+    "operating_income",
+    "operating_cash_flow",
+    "debt_ratio",
+    "current_ratio",
+)
+_OVERVIEW_PAIRS: tuple[tuple[Key, Key], ...] = (
+    ("revenue", "operating_margin"),
+    ("operating_income", "operating_cash_flow"),
+)
+_MISSING_REASONS = {
+    "MISSING_ACCOUNT": "계정 누락",
+    "MISSING_AMOUNT": "금액 누락",
+    "INVALID_AMOUNT": "유효하지 않은 금액",
+    "AMBIGUOUS_ACCOUNT": "계정 식별 불가",
+    "INVALID_DENOMINATOR": "분모 조건 불충족",
+    "PERIOD_MISMATCH": "기간 기준 불일치",
+    "UNAVAILABLE_PERIOD": "해당 기간 자료 없음",
+}
+_COMPARISON_SUMMARY = (
+    "선택한 기업 전체의 수치를 항목별로 비교했습니다. 순위는 값이 큰 순서입니다."
+)
 
 
 @dataclass(frozen=True)
@@ -113,17 +157,29 @@ class DefaultReportGenerator:
         companies = {
             detail.company.corp_code: detail.company for detail in result.companies
         }
-        facts = {
-            f"F{index}": fact
-            for index, fact in enumerate(_collect_facts(result, period), 1)
-        }
+        comparison = result.comparison
+        group_sections: tuple[AnalysisSection, ...] = ()
+        # 같은 기간의 종합 비교에서만 전체 순위를 사용한다. 지표나 추세를 지정한 질문은 해당 사실에 집중한다.
+        if (
+            comparison is not None
+            and comparison.period == period
+            and not _requested_keys(question)
+            and not _asks_for_trend(question.casefold())
+        ):
+            group_sections, source_facts = _group_comparison_report(
+                comparison, question
+            )
+        else:
+            source_facts = tuple(_collect_facts(result, period))
+        facts = {f"F{index}": fact for index, fact in enumerate(source_facts, 1)}
         warnings = dict.fromkeys(
             warning for detail in result.companies for warning in detail.warnings
         )
         if result.comparison is not None and result.comparison.period == period:
             warnings.update(dict.fromkeys(result.comparison.warnings))
         scoped_facts = _question_facts(tuple(facts.values()), question)
-        if not scoped_facts:
+        # 종합 순위를 만들 수 없어도 항목별 비교 불가 사유는 보고서에 남길 수 있다.
+        if not scoped_facts and not group_sections:
             warnings["LLM_UNAVAILABLE"] = None
             return AnalysisResult(
                 "unavailable",
@@ -135,7 +191,7 @@ class DefaultReportGenerator:
             )
 
         warnings[UNIT_WARNING] = None
-        if self._llm_client is not None and monotonic() < deadline:
+        if facts and self._llm_client is not None and monotonic() < deadline:
             schema = build_analysis_schema(facts)
             messages = build_analysis_messages(
                 question,
@@ -161,16 +217,28 @@ class DefaultReportGenerator:
                 # 계획기와 공유하는 재시도 예산을 여기서 별도로 늘리지 않는다.
                 pass
             else:
+                # 종합 비교의 본문은 서버가 완성한다. 모델은 검증된 문장으로 요약만 구성한다.
+                if group_sections and summary == ANALYSIS_NEUTRAL_SUMMARY:
+                    summary = _COMPARISON_SUMMARY
                 return AnalysisResult(
                     "llm",
                     tuple(companies),
                     period,
                     summary,
-                    sections,
+                    group_sections or sections,
                     _result_warnings(warnings, used_facts),
                 )
 
         warnings["LLM_FALLBACK"] = None
+        if group_sections:
+            return AnalysisResult(
+                "fallback",
+                tuple(companies),
+                period,
+                _COMPARISON_SUMMARY,
+                group_sections,
+                tuple(warnings),
+            )
         sections, used_facts = _fallback_sections(companies, scoped_facts, question)
         return AnalysisResult(
             "fallback",
@@ -180,6 +248,125 @@ class DefaultReportGenerator:
             sections,
             _result_warnings(warnings, used_facts),
         )
+
+
+def _group_comparison_report(
+    comparison: CompareResult, question: str
+) -> tuple[tuple[AnalysisSection, ...], tuple[_Fact, ...]]:
+    """전체 기업을 비교하는 표 항목과 여러 지표를 함께 읽는 해석을 구성한다."""
+    rankings = rank_comparison(comparison)
+    overview_facts = _group_overview(rankings, comparison.period)
+    overview = " ".join(fact.sentence for fact in overview_facts)
+    if not overview:
+        overview = "주요 항목에서 둘 이상의 기업을 비교할 수 있는 근거가 부족합니다."
+    if "원인" in question or "때문" in question:
+        overview = f"{overview} {ANALYSIS_CAUSE_LIMITATION}"
+    sections = [AnalysisSection("종합 해석", overview, _evidence_ids(overview_facts))]
+    # 항목별 본문에는 결측 기업도 포함하고, 이미 있는 원본 근거 ID를 섹션에 모은다.
+    for title, keys in _COMPARISON_GROUPS:
+        sections.append(
+            AnalysisSection(
+                title,
+                " ".join(_ranking_sentence(key, rankings[key]) for key in keys),
+                tuple(
+                    dict.fromkeys(
+                        ref
+                        for key in keys
+                        for row in rankings[key]
+                        for ref in row.point.evidence_ids
+                    )
+                ),
+            )
+        )
+    # 모델의 문장 선택이나 실패 여부와 관계없이 전체 비교 항목을 응답에 포함한다.
+    return tuple(sections), overview_facts
+
+
+def _group_overview(
+    rankings: dict[Key, tuple[RankedValue, ...]], period: Period
+) -> tuple[_Fact, ...]:
+    """기업별로 규모, 수익성, 부채, 현금흐름의 상대적 위치를 한 문장에 연결한다."""
+    rows_by_company: dict[CompanyRef, list[tuple[Key, RankedValue]]] = {
+        row.company: [] for row in rankings["revenue"]
+    }
+    for key in _OVERVIEW_KEYS:
+        for row in rankings[key]:
+            if row.rank is not None:
+                rows_by_company[row.company].append((key, row))
+
+    viable_counts = {
+        key: sum(row.value is not None for row in rankings[key])
+        for key in _OVERVIEW_KEYS
+    }
+    facts = []
+    for company, rows in sorted(
+        rows_by_company.items(), key=lambda item: item[0].corp_code
+    ):
+        if not rows:
+            continue
+        positions = ", ".join(
+            f"{_LABELS[key]} {row.rank}위(비교 가능 {viable_counts[key]}개)"
+            for key, row in rows
+        )
+        positions_by_key = {key: row.rank for key, row in rows}
+        interpretations = []
+        for first, second in _OVERVIEW_PAIRS:
+            first_rank = positions_by_key.get(first)
+            second_rank = positions_by_key.get(second)
+            # 선택한 기업 모두에 두 지표의 값이 있어야 같은 집단 안에서의 순위 차이를 해석한다.
+            if (
+                first_rank is not None
+                and second_rank is not None
+                and viable_counts[first]
+                == viable_counts[second]
+                == len(rows_by_company)
+                and first_rank != second_rank
+            ):
+                position = "앞섭니다" if second_rank < first_rank else "뒤처집니다"
+                interpretations.append(
+                    f" {_LABELS[first]} 순위와 비교하면 {_LABELS[second]} 순위가 {position}."
+                )
+        # 순위는 해당 기업의 값과 비교 집단 전체의 값으로 뒷받침한다.
+        evidence = tuple(
+            dict.fromkeys(
+                ref
+                for key, _ in rows
+                for row in rankings[key]
+                if row.value is not None
+                for ref in row.point.evidence_ids
+            )
+        )
+        facts.append(
+            _Fact(
+                company.corp_code,
+                period,
+                rows[0][0],  # 사실 구조의 대표 지표. 문장에는 비교한 지표 전체가 들어간다.
+                positions,
+                None,
+                evidence,
+                "종합 해석",
+                f"{_company_label(company)}의 {_PERIOD_NAMES[period]} 값은 "
+                f"큰 순서로 {positions}입니다.{''.join(interpretations)}",
+            )
+        )
+    return tuple(facts)
+
+
+def _ranking_sentence(key: Key, rows: tuple[RankedValue, ...]) -> str:
+    """항목별로 모든 기업의 값과 순위 또는 비교가 어려운 사유를 보여준다."""
+    entries = []
+    for row in rows:
+        company = _company_label(row.company)
+        if row.value is None:
+            reason = _MISSING_REASONS.get(row.point.status, "검증 가능한 근거 부족")
+            entries.append(f"{company} 확인 불가({reason})")
+            continue
+        _, value = _format_fact_value(row.value, row.point.unit)
+        position = (
+            f"({row.rank}위)" if row.rank is not None else "(비교 가능한 기업이 1개)"
+        )
+        entries.append(f"{company} {value} {position}")
+    return f"{_LABELS[key]} · {' / '.join(entries)}."
 
 
 def _collect_facts(result: AnalysisFacts, period: Period) -> Iterator[_Fact]:
@@ -365,7 +552,7 @@ def _referenced_ids(text: str, allowed: dict[str, _Fact]) -> set[str]:
 def _question_facts(facts: tuple[_Fact, ...], question: str) -> tuple[_Fact, ...]:
     """명시된 지표 질문에는 해당 사실만 사용하고 요청되지 않은 추세를 제외한다."""
     query = question.casefold()
-    wanted = {_QUERY_KEYS[match.group()] for match in _KEY_PATTERN.finditer(query)}
+    wanted = _requested_keys(question)
     if not wanted:
         return facts
     wants_trend = _asks_for_trend(query)
@@ -374,6 +561,14 @@ def _question_facts(facts: tuple[_Fact, ...], question: str) -> tuple[_Fact, ...
         for fact in facts
         if fact.key in wanted and (wants_trend or fact.period != "all_periods")
     )
+
+
+def _requested_keys(question: str) -> set[Key]:
+    """전체 비교 요청과 특정 항목 비교 요청을 구분한다."""
+    return {
+        _QUERY_KEYS[match.group()]
+        for match in _KEY_PATTERN.finditer(question.casefold())
+    }
 
 
 def _asks_for_trend(query: str) -> bool:
