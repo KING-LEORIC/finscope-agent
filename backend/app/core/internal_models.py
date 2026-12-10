@@ -146,6 +146,15 @@ class Average:
 
 
 @dataclass(frozen=True)
+class Median:
+    """필터를 통과한 기업의 지표별 중앙값과 유효 표본 수."""
+
+    key: MetricKey
+    value: Decimal | None  # 유효 표본이 없을 때만 None이다. 0은 계산된 중앙값이다.
+    count: int  # 검색 결과 전체 기업 수와 달리 이 지표에 유효값이 있는 기업만 센다.
+
+
+@dataclass(frozen=True)
 class SearchResult:
     applied: SearchRequest
     universe_count: int
@@ -156,6 +165,8 @@ class SearchResult:
     rows: tuple[SearchRow, ...]
     averages: tuple[Average, ...]
     warnings: tuple[str, ...]
+    # 이 필드는 내부 집계용이다. 공개 검색 응답은 기존 averages를 직렬화한다.
+    medians: tuple[Median, ...] = ()
 
 
 @dataclass(frozen=True)
