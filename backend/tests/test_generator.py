@@ -91,7 +91,7 @@ def test_generate_combines_multiple_verified_sentences_in_one_section(report_fac
 
     llm.complete_json.side_effect = complete
     result = DefaultReportGenerator(llm).generate(
-        report_facts, "", "current", monotonic() + 10
+        report_facts, "당기 매출액과 영업이익을 알려줘", "current", monotonic() + 10
     )
 
     assert result.mode == "llm"
@@ -99,6 +99,177 @@ def test_generate_combines_multiple_verified_sentences_in_one_section(report_fac
         "mock-00000001-revenue-current",
         "mock-00000001-operating_income-current",
     )
+
+
+@pytest.fixture
+def detail_change_facts(report_facts):
+    """한 기업의 전기·당기 금액과 비율에 구별 가능한 근거를 부여한다."""
+    detail = report_facts.companies[0]
+    amounts = {
+        "revenue": ("100", "120"),
+        "operating_margin": ("10.87", "13.07"),
+        "operating_income": ("10.87", "15.684"),
+        "operating_cash_flow": ("8", "5"),
+        "debt_ratio": ("60", "50"),
+        "current_ratio": ("150", "150"),
+    }
+
+    def assign(point):
+        if point.key not in amounts or point.period == "two_back":
+            return point
+        current = point.period == "current"
+        return replace(
+            point,
+            value=Decimal(amounts[point.key][int(current)]),
+            status="OK",
+            period_label="제 57 기" if current else "제 56 기",
+            evidence_ids=(f"{point.key}-{point.period}",),
+        )
+
+    return AnalysisFacts(
+        (
+            replace(
+                detail,
+                accounts=tuple(map(assign, detail.accounts)),
+                metrics=tuple(map(assign, detail.metrics)),
+            ),
+        )
+    )
+
+
+def test_detail_summary_explains_change_and_cites_both_periods(detail_change_facts):
+    """대체 모드에서도 금액, 비율, 보합과 지표 간 관계를 근거와 함께 표시한다."""
+    report = DefaultReportGenerator(None).generate(
+        detail_change_facts, "", "current", monotonic() + 10
+    )
+    assert report.mode == "fallback"
+    growth, cash, stability = report.sections
+    assert "20원 증가했습니다(전기 100원 → 당기 120원)" in growth.text
+    assert "2.20%p 증가했습니다(전기 10.87% → 당기 13.07%)" in growth.text
+    assert "같은 방향" in growth.text
+    assert set(growth.evidence_ids) == {
+        "revenue-previous",
+        "revenue-current",
+        "operating_margin-previous",
+        "operating_margin-current",
+    }
+    assert "서로 다른 방향" in cash.text
+    assert "변화가 없었습니다(150.00%)" in stability.text
+
+
+@pytest.mark.parametrize(
+    ("previous", "selected", "expected"),
+    [
+        (
+            "32725961000000",
+            "43601051000000",
+            "10조 8,750억 9,000만원 증가했습니다(전기 32조 7,259억 6,100만원 → 당기 43조 6,010억 5,100만원)",
+        ),
+        ("-10000.25", "0", "1만 0.25원 증가했습니다(전기 -1만 0.25원 → 당기 0원)"),
+    ],
+)
+def test_detail_summary_formats_won_without_rounding(
+    detail_change_facts, previous, selected, expected
+):
+    """상세 문장이 원화 금액과 변화량의 정확한 값을 짧은 단위로 보존한다."""
+    detail = detail_change_facts.companies[0]
+    values = {"previous": Decimal(previous), "current": Decimal(selected)}
+    accounts = tuple(
+        replace(point, value=values[point.period])
+        if point.key == "operating_income" and point.period in values
+        else point
+        for point in detail.accounts
+    )
+    report = DefaultReportGenerator(None).generate(
+        AnalysisFacts((replace(detail, accounts=accounts),)),
+        "",
+        "current",
+        monotonic() + 10,
+    )
+    cash = report.sections[1]
+    assert expected in cash.text
+    assert {"operating_income-previous", "operating_income-current"} <= set(
+        cash.evidence_ids
+    )
+
+
+@pytest.mark.parametrize("append_cause", [False, True])
+def test_detail_summary_accepts_prioritization_and_rejects_unverified_cause(
+    detail_change_facts, append_cause
+):
+    """모델이 고른 관계는 앞에 두되 같은 문장에 근거 없는 원인이 붙으면 거부한다."""
+    llm = Mock(spec=LLMClient)
+
+    def complete(messages, _schema, _deadline):
+        fact = _find_fact(messages, "operating_income")
+        payload = _response(fact)
+        if append_cause:
+            payload["sections"][0]["text"] += " 원자재 가격이 상승했기 때문입니다."
+        return payload
+
+    llm.complete_json.side_effect = complete
+    report = DefaultReportGenerator(llm).generate(
+        detail_change_facts, "재무 상태를 요약해줘", "current", monotonic() + 10
+    )
+    assert len(report.sections) == 3
+    assert all("원자재" not in section.text for section in report.sections)
+    if append_cause:
+        assert report.mode == "fallback"
+        assert report.sections[0].title == "성장과 수익성"
+    else:
+        assert report.mode == "llm"
+        assert report.sections[0].title == "이익과 현금흐름"
+        assert set(report.sections[0].evidence_ids) == {
+            "operating_income-previous",
+            "operating_income-current",
+            "operating_cash_flow-previous",
+            "operating_cash_flow-current",
+        }
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"status": "MISSING_AMOUNT", "value": None},
+        {"period_label": "제 54 기"},
+        {"evidence_ids": ()},
+    ],
+)
+def test_detail_summary_withholds_unverified_change(detail_change_facts, invalid):
+    """전기의 값·기수·근거 중 하나가 부족하면 해당 지표의 변화만 보류한다."""
+    detail = detail_change_facts.companies[0]
+    metrics = tuple(
+        replace(point, **invalid)
+        if (point.key, point.period) == ("operating_margin", "previous")
+        else point
+        for point in detail.metrics
+    )
+    report = DefaultReportGenerator(None).generate(
+        AnalysisFacts((replace(detail, metrics=metrics),)),
+        "",
+        "current",
+        monotonic() + 10,
+    )
+    growth = report.sections[0]
+    assert "20원 증가" in growth.text
+    assert "영업이익률 항목은 두 기간의 근거 또는 비교 기준이 부족" in growth.text
+    assert "2.20%p" not in growth.text
+    assert growth.evidence_ids == ("revenue-previous", "revenue-current")
+
+
+@pytest.mark.parametrize("question", ["당기 영업이익률을 알려줘", "당기만 요약해줘"])
+def test_detail_summary_keeps_explicit_single_period_scope(
+    detail_change_facts, question
+):
+    """일반 상세 요약에 추가한 변화가 특정 지표나 단일 기간 질문에 섞이지 않는다."""
+    report = DefaultReportGenerator(None).generate(
+        detail_change_facts, question, "current", monotonic() + 10
+    )
+    assert len(report.sections) == 1
+    assert "2.20%p" not in report.sections[0].text
+    assert all("-previous" not in ref for ref in report.sections[0].evidence_ids)
+    if "영업이익률" in question:
+        assert report.sections[0].evidence_ids == ("operating_margin-current",)
 
 
 _CAUSE_QUESTION = (
@@ -343,7 +514,17 @@ def test_generate_passes_comparison_and_search_total_without_recalculating(
     assert "PERIOD_BASIS_UNVERIFIED" in result.warnings
 
 
-def test_group_comparison_covers_every_company_and_item_in_both_modes(report_facts):
+@pytest.mark.parametrize(
+    ("question", "expected_count"),
+    [
+        ("", 0),
+        ("선택한 기업들의 재무 상태를 종합적으로 비교해 줘", 0),
+        ("전체 항목 보여줘", 15),
+    ],
+)
+def test_group_comparison_covers_every_company_and_item_in_both_modes(
+    report_facts, question, expected_count
+):
     """선택 순서나 모델이 선택한 문장 수와 관계없이 모든 비교 항목을 노출한다."""
     original = report_facts.companies[0]
     companies = {}
@@ -351,7 +532,9 @@ def test_group_comparison_covers_every_company_and_item_in_both_modes(report_fac
     for index in range(1, 6):
         code = f"{index:08d}"
         accounts = tuple(
-            replace(point, value=Decimal(index), evidence_ids=(f"{code}-revenue",))
+            replace(
+                point, value=Decimal(index) * 10**12, evidence_ids=(f"{code}-revenue",)
+            )
             if (point.key, point.period) == ("revenue", "current")
             else point
             for point in original.accounts
@@ -376,31 +559,69 @@ def test_group_comparison_covers_every_company_and_item_in_both_modes(report_fac
         )
         return DefaultReportGenerator(client).generate(
             AnalysisFacts(comparison.companies, comparison),
-            "선택한 기업들의 재무 상태를 종합적으로 비교해 줘",
+            question,
             "current",
             monotonic() + 10,
         )
 
     fallback = generate(list(companies), None)
-    # 모델이 한 문장만 선택해도 비교 본문 전체가 대체 모드와 일치해야 한다.
+    reversed_fallback = generate(list(reversed(companies)), None)
+    assert fallback.sections == reversed_fallback.sections
+
+    # 모델이 마지막 기업을 강조해도 카드의 순서만 바뀌고 본문·근거·항목이 유지된다.
     llm = Mock(spec=LLMClient)
-    llm.complete_json.side_effect = lambda messages, _schema, _deadline: _response(
-        _find_fact(messages, "revenue")
-    )
+
+    def highlight_last(messages, _schema, _deadline):
+        facts = json.loads(messages[1]["content"])["facts"]
+        return _response(facts[-1])
+
+    llm.complete_json.side_effect = highlight_last
     modeled = generate(list(reversed(companies)), llm)
     assert (fallback.mode, modeled.mode) == ("fallback", "llm")
-    assert fallback.sections == modeled.sections
-    overview, *categories = fallback.sections
-    assert len(categories) == 4
-    assert "영업이익률 순위가 앞섭니다." in overview.text
-    assert "영업이익률 순위가 뒤처집니다." in overview.text
-    report_text = " ".join(section.text for section in categories)
-    # 항목 개수뿐 아니라 모든 항목에 각 기업이 실제로 등장하는지 검사한다.
-    assert report_text.count(" · ") == 15
-    for code in companies:
-        assert report_text.count(f"({code})") == 15
-        assert f"{code}-revenue" in overview.evidence_ids
-        assert f"{code}-margin" in overview.evidence_ids
+    assert set(fallback.sections) == set(modeled.sections)
+    assert modeled.sections[0].title.endswith("(00000005)")
+    assert fallback.summary == modeled.summary
+    assert "00000005" not in modeled.summary
+    if expected_count:
+        assert f"{expected_count}개" in modeled.summary
+    else:
+        assert "5개 기업" in modeled.summary and "순위" not in modeled.summary
+
+    company_sections = fallback.sections[:5]
+    metric_sections = fallback.sections[5:]
+    assert len(metric_sections) == expected_count
+    labels = {section.title.split(" · ")[-1] for section in metric_sections}
+    assert len(labels) == expected_count
+    assert all(section.title.startswith("종합 해석 · ") for section in company_sections)
+    if expected_count:
+        assert "5조원 (1위)" in metric_sections[0].text
+        margin = next(
+            section
+            for section in metric_sections
+            if section.title.endswith(" · 영업이익률")
+        )
+        # 상세 카드는 전체를 요청했을 때만 나오고 각 기업의 값과 근거를 보존한다.
+        for code in companies:
+            assert all(
+                section.text.count(f"({code})") == 1 for section in metric_sections
+            )
+            assert f"{code}-revenue" in metric_sections[0].evidence_ids
+            assert f"{code}-margin" in margin.evidence_ids
+    assert (
+        "매출 규모는 나머지 비교 기업의 중앙값보다 작지만 영업이익률은 2.50%p 높아"
+        in company_sections[0].text
+    )
+    assert (
+        "매출 규모는 나머지 비교 기업의 중앙값보다 크지만 영업이익률은 2.50%p 낮아"
+        in company_sections[-1].text
+    )
+    expected_refs = {
+        f"{code}-{key}" for code in companies for key in ("revenue", "margin")
+    }
+    assert all(
+        set(section.evidence_ids) == expected_refs
+        for section in (company_sections[0], company_sections[-1])
+    )
 
 
 def test_group_comparison_reports_ties_and_missing_values(report_facts):
@@ -424,13 +645,125 @@ def test_group_comparison_reports_ties_and_missing_values(report_facts):
     )
     report = DefaultReportGenerator(None).generate(
         AnalysisFacts(comparison.companies, comparison),
-        "재무 상태 비교",
+        "전체 항목 보여줘",
         "current",
         monotonic() + 10,
     )
-    revenue = report.sections[1].text.split(" 자산총계 · ", 1)[0]
+    revenue = next(
+        section.text
+        for section in report.sections
+        if section.title.endswith(" · 매출액")
+    )
     assert revenue.count("(1위)") == 2
     assert "(00000003) 확인 불가(금액 누락)" in revenue
+
+
+@pytest.mark.parametrize(
+    ("cash_term", "expected"),
+    [("제 57 기", True), ("제 56 기", False)],
+)
+def test_group_overview_cites_only_same_term_profit_and_cash_for_cash_divergence(
+    report_facts, cash_term, expected
+):
+    """이익과 현금이 엇갈리는 관찰은 같은 기수의 두 원문 행으로만 뒷받침한다."""
+    original = report_facts.companies[0]
+    points = {
+        "operating_income": ("제 57 기", Decimal(400)),
+        "operating_cash_flow": (cash_term, Decimal(-100)),
+    }
+    accounts = tuple(
+        replace(
+            point,
+            value=points[point.key][1],
+            status="OK",
+            period_label=points[point.key][0],
+            evidence_ids=(f"source-{point.key}",),
+        )
+        if point.period == "current" and point.key in points
+        else point
+        for point in original.accounts
+    )
+    companies = {
+        "00000001": replace(original, accounts=accounts),
+        "00000002": replace(
+            original, company=replace(original.company, corp_code="00000002")
+        ),
+    }
+    comparison = compare_financials(
+        {"corp_codes": list(companies), "period": "current"}, companies.__getitem__
+    )
+    report = DefaultReportGenerator(None).generate(
+        AnalysisFacts(comparison.companies, comparison),
+        "",
+        "current",
+        monotonic() + 10,
+    )
+    overview = next(
+        section
+        for section in report.sections
+        if section.title.startswith("종합 해석") and "00000001" in section.title
+    )
+    assert (
+        "영업이익과 영업활동현금흐름이 500원 벌어져, 장부상 영업흑자에도 영업에서 현금이 순유출됐습니다."
+        in overview.text
+    ) is expected
+    if expected:
+        assert overview.evidence_ids == (
+            "source-operating_income",
+            "source-operating_cash_flow",
+        )
+    assert len(report.sections) == 2  # 기본 응답은 기업별 해석만 표시한다.
+
+
+@pytest.mark.parametrize(
+    ("question", "key", "label"),
+    [
+        ("ROE 비교해 줘", "roe", "ROE"),
+        ("전체 항목 말고 영업 이익률만 비교해 줘", "operating_margin", "영업이익률"),
+    ],
+)
+def test_group_comparison_focused_metric_keeps_all_companies_and_its_evidence(
+    report_facts,
+    question,
+    key,
+    label,
+):
+    """지정한 지표만 표시하며 결측 기업도 사유와 함께 같은 카드에 남긴다."""
+    original = report_facts.companies[0]
+    companies = {}
+    for index in range(1, 4):
+        code = f"{index:08d}"
+        # 3번째 기업의 지표는 누락 상태지만 해당 계정을 추적할 수 있는 근거는 남아 있다.
+        metrics = tuple(
+            replace(
+                point,
+                value=Decimal(index) if index < 3 else None,
+                status="OK" if index < 3 else "MISSING_AMOUNT",
+                evidence_ids=(f"{code}-{key}",),
+            )
+            if (point.key, point.period) == (key, "current")
+            else point
+            for point in original.metrics
+        )
+        companies[code] = replace(
+            original, company=replace(original.company, corp_code=code), metrics=metrics
+        )
+
+    comparison = compare_financials(
+        {"corp_codes": list(companies), "period": "current"}, companies.__getitem__
+    )
+    report = DefaultReportGenerator(None).generate(
+        AnalysisFacts(comparison.companies, comparison),
+        question,
+        "current",
+        monotonic() + 10,
+    )
+    assert report.corp_codes == tuple(companies)
+    (metric,) = report.sections
+    assert metric.title.endswith(f" · {label}")
+    assert all(f"({code})" in metric.text for code in companies)
+    assert "(00000003) 확인 불가(금액 누락)" in metric.text
+    assert set(metric.evidence_ids) == {f"{code}-{key}" for code in companies}
 
 
 def test_generate_uses_valid_three_period_trend_with_separate_scope(report_facts):
