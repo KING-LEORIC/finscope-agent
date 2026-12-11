@@ -776,6 +776,11 @@ def test_router_preserves_decline_count_and_negation(router_repo, empty_ctx, que
         ("삼성전자 올해 영업 이익률 몇이냐?", "current", 2026),
         ("올해 삼성전자의 영업이익률은 몇이야?", "current", 2026),
         ("삼성전자 금년 영업이익률 알려줘", "current", 2026),
+        ("삼성전자 작년 영업이익률 몇이야?", "current", 2025),
+        ("재작년 삼성전자의 영업 이익률은 얼마야?", "previous", 2024),
+        ("삼성전자 2023년도 영업이익률 알려줘", "two_back", 2023),
+        ("삼성전자 영업이익률 2025년 기준으로 얼마야?", "current", 2025),
+        ("삼성전자 2022년 영업이익률 얼마야?", "current", 2022),
         ("삼성전자 당기 영업 이익률 얼마야?", "current", None),
         ("삼성전자 전기 영업이익률 몇이야?", "previous", None),
         ("삼성전자 전전기 영업이익률 몇인가요?", "two_back", None),
@@ -794,6 +799,18 @@ def test_spoken_metric_lookup_is_a_direct_evidence_lookup(
     assert (result.value_lookup.key, result.value_lookup.requested_year) == (
         "operating_margin", requested_year
     )
+
+
+@pytest.mark.parametrize("question", [
+    "삼성전자 작년 전기 영업이익률 몇이야?",
+    "삼성전자 2024년과 2025년 영업이익률 알려줘",
+    "삼성전자 2025년 3분기 영업이익률 얼마야?",
+])
+def test_year_lookup_does_not_drop_other_requested_periods(router_repo, empty_ctx, question):
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "NEED_CLARIFICATION"
+    assert result.value_lookup is None
 
 
 def test_router_llm_fallback_resolves_name_and_retries_once(
