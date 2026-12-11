@@ -18,6 +18,7 @@ from app.core.errors import (
 from app.core.internal_models import (
     AnalysisFacts,
     AnalysisResult,
+    AnalysisSection,
     CompareResult,
     DetailResult,
     Intent,
@@ -139,6 +140,61 @@ def _collect_warnings(
     if has_data and UNIT_WARNING not in merged:
         merged.append(UNIT_WARNING)
     return tuple(merged)
+
+
+def _value_lookup_result(
+    plan: QueryPlan, detail: DetailResult, executed_tools: tuple[str, ...]
+) -> ToolExecutionResult:
+    """조회한 수치와 원본 근거로 답하고, 없는 연도와 참고 결산을 구분한다."""
+    lookup = plan.value_lookup
+    assert lookup is not None
+    company = detail.company
+    year_missing = lookup.requested_year is not None and lookup.requested_year != company.bsns_year
+    intro = (
+        f"현재 자료에서는 {company.corp_name}의 {lookup.requested_year}년 연간 "
+        f"{lookup.label}을 확인할 수 없습니다. "
+        if year_missing
+        else ""
+    )
+    point = next(
+        (value for value in detail.accounts + detail.metrics
+         if (value.key, value.period) == (lookup.key, plan.period)),
+        None,
+    )
+    report = f"{company.bsns_year}년 사업보고서"
+    if point is not None and point.period_label:
+        report += f"({point.period_label})"
+    if point is None or point.status != "OK" or point.value is None or not point.evidence_ids:
+        return ToolExecutionResult(
+            intent="DETAIL", status="PARTIAL", detail=detail, executed_tools=executed_tools,
+            message=f"{intro}{report}에서도 요청한 {lookup.label} 수치와 근거를 확인할 수 없습니다.",
+            warnings=_collect_warnings(detail=detail),
+        )
+
+    basis = "연결" if company.fs_div == "CFS" else "별도"
+    formatted_value = (
+        f"{schemas.format_ratio(point.value)}%"
+        if point.unit == "%"
+        else f"{point.value:,f}{'원' if point.unit == 'KRW' else ' ' + point.unit}"
+    )
+    source = f"조회 가능한 최신 {report}" if year_missing else report
+    sentence = (
+        f"{source} 기준 {company.corp_name}의 {basis} {lookup.label} 값은 "
+        f"{formatted_value}입니다."
+    )
+    # 기존 근거 패널에 해당 지표의 ID만 전달해 금액과 비율 모두 원본을 열 수 있게 한다.
+    analysis = AnalysisResult(
+        mode="fallback", corp_codes=(company.corp_code,), period=plan.period,
+        summary="요청 지표의 공시 근거를 확인할 수 있습니다.",
+        sections=(AnalysisSection(lookup.label, sentence, point.evidence_ids),),
+        warnings=_collect_warnings(detail=detail, extra=(UNIT_WARNING,)),
+    )
+    return ToolExecutionResult(
+        intent="DETAIL", status="PARTIAL" if year_missing else "OK",
+        detail=detail, analysis=analysis, executed_tools=executed_tools,
+        warnings=_collect_warnings(detail=detail, analysis=analysis),
+        message=f"{intro}{sentence}",
+    )
 
 
 class ToolExecutor:
@@ -327,6 +383,9 @@ class ToolExecutor:
                 executed_tools=ctx.executed_tools,
                 message="요청한 기업을 찾을 수 없습니다.",
             )
+
+        if plan.value_lookup is not None:
+            return _value_lookup_result(plan, detail_res, ctx.executed_tools)
 
         analysis_res: AnalysisResult | None = None
         extra_warnings: tuple[str, ...] = ()
