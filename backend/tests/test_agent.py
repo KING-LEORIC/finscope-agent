@@ -155,6 +155,46 @@ def _search_plan(needs_analysis: bool = False) -> QueryPlan:
     )
 
 
+@pytest.mark.parametrize(("year", "expected_status"), [(2026, "PARTIAL"), (2025, "OK")])
+def test_current_year_lookup_uses_verified_report_value_and_evidence(
+    agent_repo, agent_finance, monkeypatch, year, expected_status
+):
+    monkeypatch.setattr("app.agent.router._current_calendar_year", lambda: year)
+    generator = FakeReportGenerator()
+    service = AgentService(agent_repo, agent_finance, generator)
+
+    result = service.run({"question": "테스트기업1 올해 영업 이익률 몇이냐?"})
+
+    assert (result.intent, result.status) == ("DETAIL", expected_status)
+    assert "2025년 사업보고서(제3기)" in result.message
+    assert "12.34%" in result.message
+    assert ("2026년 연간" in result.message) == (year == 2026)
+    assert result.analysis is not None
+    assert result.analysis.period == "current"
+    assert result.analysis.sections[0].evidence_ids == ("ev-00000001-revenue-current",)
+    assert generator.calls == []
+
+
+def test_current_year_lookup_does_not_display_a_value_without_evidence(
+    agent_repo, agent_details, monkeypatch
+):
+    monkeypatch.setattr("app.agent.router._current_calendar_year", lambda: 2026)
+    detail = agent_details[0]
+    metrics = tuple(
+        replace(v, evidence_ids=()) if (v.key, v.period) == ("operating_margin", "current") else v
+        for v in detail.metrics
+    )
+    finance = FakeFinanceService([replace(detail, metrics=metrics)])
+    result = AgentService(agent_repo, finance, FakeReportGenerator()).run(
+        {"question": "테스트기업1 올해 영업이익률 몇이야?"}
+    )
+
+    assert result.status == "PARTIAL"
+    assert "수치와 근거를 확인할 수 없습니다" in result.message
+    assert "12.34%" not in result.message
+    assert result.analysis is None
+
+
 def test_agent_rejects_unsupported_without_calling_tools(
     agent_repo: FakeRepository,
     agent_finance: FakeFinanceService,
