@@ -1130,3 +1130,126 @@ def test_group_name_requires_confirmation_but_code_resolves(empty_ctx):
     assert ambiguous.state == "NEED_CLARIFICATION"
     assert "SK(034730)" in ambiguous.message and "SK하이닉스(000660)" in ambiguous.message
     assert coded.corp_codes == ("00134593",)
+
+
+def test_v8_t12_followup_scenarios_and_screenshot_sk_filter(empty_ctx: Context) -> None:
+    """v8.0 T12 6개 연속 질문 시나리오와 스크린샷 SK 계열사 필터링 버그 해결을 검증한다."""
+    holding = _make_detail("00134593", "034730", "SK")
+    affiliate = _make_detail("00164779", "000660", "SK하이닉스")
+    samsung = _make_detail("00126380", "005930", "삼성전자")
+    repo = FakeRepository([samsung, holding, affiliate], {})
+
+    # T12 #1: 단일 기업 전기 매출액 → 그럼 부채비율은? (전기 유지)
+    p1 = plan("삼성전자 전기 매출액 알려줘", empty_ctx, _deadline(), repository=repo)
+    assert (p1.state, p1.intent, p1.period, p1.corp_codes) == ("READY", "DETAIL", "previous", ("00126380",))
+    ctx1: Context = {"corp_codes": ["00126380"], "last_intent": "DETAIL", "last_period": "previous"}
+    p1_next = plan("그럼 부채비율은?", ctx1, _deadline(), repository=repo)
+    assert (p1_next.state, p1_next.intent, p1_next.period, p1_next.corp_codes) == (
+        "READY",
+        "DETAIL",
+        "previous",
+        ("00126380",),
+    )
+
+    # T12 #2: 비교 → '비교' 키워드 없이 '그럼 당기 영업이익률은?' (COMPARE 유지 + 당기)
+    ctx2: Context = {
+        "corp_codes": ["00126380", "00164779"],
+        "last_intent": "COMPARE",
+        "last_period": "previous",
+    }
+    p2 = plan("그럼 당기 영업이익률은?", ctx2, _deadline(), repository=repo)
+    assert (p2.state, p2.intent, p2.period, p2.corp_codes) == (
+        "READY",
+        "COMPARE",
+        "current",
+        ("00126380", "00164779"),
+    )
+
+    # T12 #3: 부채비율 40% 이하 → 그중 ROE 10% 이상만 (AND 추가)
+    p3 = plan("부채비율 40% 이하 기업 보여줘", empty_ctx, _deadline(), repository=repo)
+    assert p3.state == "READY" and p3.search_request is not None
+    ctx3: Context = {
+        "corp_codes": [],
+        "last_intent": "SEARCH",
+        "last_period": "current",
+        "last_search": {
+            "query": "",
+            "currency": "KRW",
+            "fs_div": None,
+            "filters": [{"key": "debt_ratio", "op": "lte", "value": "40"}],
+            "trends": [],
+            "sort": {"key": "revenue", "direction": "desc"},
+        },
+    }
+    p3_next = plan("그중 ROE 10% 이상만", ctx3, _deadline(), repository=repo)
+    assert p3_next.state == "READY" and p3_next.search_request is not None
+    assert p3_next.search_request["filters"] == [
+        {"key": "debt_ratio", "op": "lte", "value": "40"},
+        {"key": "roe", "op": "gte", "value": "10"},
+    ]
+    assert (p3_next.search_request["page"], p3_next.search_request["page_size"]) == (1, 20)
+
+    # T12 #4: 부채비율 기준을 50% 이하로 바꿔줘 → 그 조건 그대로 전기로 봐줘
+    ctx4: Context = {**ctx3, "last_search": {**ctx3["last_search"], "filters": p3_next.search_request["filters"]}}
+    p4 = plan("부채비율 기준을 50% 이하로 바꿔줘", ctx4, _deadline(), repository=repo)
+    assert p4.state == "READY" and p4.search_request is not None
+    assert p4.search_request["filters"] == [
+        {"key": "roe", "op": "gte", "value": "10"},
+        {"key": "debt_ratio", "op": "lte", "value": "50"},
+    ]
+    ctx4_next: Context = {
+        **ctx4,
+        "last_search": {**ctx4["last_search"], "filters": p4.search_request["filters"]},
+    }
+    p4_period = plan("그 조건 그대로 전기로 봐줘", ctx4_next, _deadline(), repository=repo)
+    assert p4_period.state == "READY" and p4_period.search_request is not None
+    assert p4_period.search_request["period"] == "previous"
+    assert p4_period.search_request["filters"] == p4.search_request["filters"]
+
+    # T12 #5: 새 채팅방(last_search 없음)에서 '그중 ROE 10% 이상만' → NEED_CLARIFICATION
+    p5 = plan("그중 ROE 10% 이상만", empty_ctx, _deadline(), repository=repo)
+    assert p5.state == "NEED_CLARIFICATION"
+
+    # T12 #6: 구버전 문맥(last_period 없음) → current 기본값
+    legacy_ctx: Context = {"corp_codes": ["00126380"], "last_intent": "DETAIL"}
+    p6 = plan("그럼 부채비율은?", legacy_ctx, _deadline(), repository=repo)
+    assert (p6.state, p6.intent, p6.period) == ("READY", "DETAIL", "current")
+
+    # 스크린샷 버그 해결: 매출 추이 성장중 → 여기서 SK 관련만 보여줘 / 위 리스트에서 SK 계열사 전체
+    trend_ctx: Context = {
+        "corp_codes": [],
+        "last_intent": "SEARCH",
+        "last_period": "current",
+        "last_search": {
+            "query": "",
+            "currency": "KRW",
+            "fs_div": None,
+            "filters": [],
+            "trends": [{"key": "revenue", "direction": "increasing"}],
+            "sort": {"key": "revenue", "direction": "desc"},
+        },
+    }
+    for sk_q in ("여기서 SK 관련만 보여줘", "위 리스트에서 SK 계열사 전체"):
+        sk_plan = plan(sk_q, trend_ctx, _deadline(), repository=repo)
+        assert sk_plan.state == "READY" and sk_plan.intent == "SEARCH"
+        assert sk_plan.search_request is not None
+        assert sk_plan.search_request["query"] == "SK"
+        assert sk_plan.search_request["trends"] == [{"key": "revenue", "direction": "increasing"}]
+
+    # 기간 단독 지정('그럼 당기는?') → NEED_CLARIFICATION
+    assert plan("그럼 당기는?", ctx1, _deadline(), repository=repo).state == "NEED_CLARIFICATION"
+
+    # 독립 질문에는 이전 last_search가 오염되지 않는다.
+    indep = plan("영업이익률 15% 이상 기업 찾아줘", trend_ctx, _deadline(), repository=repo)
+    assert indep.state == "READY" and indep.search_request is not None
+    assert indep.search_request["trends"] == []
+    assert indep.search_request["query"] == ""
+
+    # 조건 모순(<= 40 AND >= 50) 및 필터 10개 초과 → NEED_CLARIFICATION
+    contradict = plan("그중 부채비율 50% 이상만", ctx3, _deadline(), repository=repo)
+    assert contradict.state == "NEED_CLARIFICATION"
+
+    full_filters = [{"key": "roe", "op": "gte", "value": str(i)} for i in range(10)]
+    full_ctx: Context = {**ctx3, "last_search": {**ctx3["last_search"], "filters": full_filters}}
+    overflow = plan("그중 부채비율 50% 이하만", full_ctx, _deadline(), repository=repo)
+    assert overflow.state == "NEED_CLARIFICATION"
