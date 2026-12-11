@@ -326,11 +326,13 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
                           title={`${primaryTab.label} 추이`}
                           unit={primaryTab.isRatio ? '%' : baseCurrency}
                           items={primaryItems}
+                          scale={displayScale}
                         />
                         <TrendChart
                           title={`${secondaryTab.label} 추이`}
                           unit={secondaryTab.isRatio ? '%' : baseCurrency}
                           items={secondaryItems}
+                          scale={displayScale}
                         />
                       </div>
                     </div>
