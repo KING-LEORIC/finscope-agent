@@ -175,3 +175,53 @@ export function filterVisibleWarnings(warnings: readonly string[] | undefined | 
     return true;
   });
 }
+
+export const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
+  { id: 'base', label: '원문' },
+  { id: 'man', label: '만' },
+  { id: 'eok', label: '억' },
+  { id: 'jo', label: '조' },
+];
+
+const SCALE_STORAGE_KEY = 'finsight_display_scale';
+
+/**
+ * 사용자가 마지막으로 선택한 표시 단위(원문/만/억/조)를 localStorage에서 복원
+ */
+export function getSavedDisplayScale(): DisplayScale {
+  try {
+    const saved = localStorage.getItem(SCALE_STORAGE_KEY);
+    if (saved === 'base' || saved === 'man' || saved === 'eok' || saved === 'jo') {
+      return saved;
+    }
+  } catch {
+    // storage 접근 불가 환경 무시
+  }
+  return 'base';
+}
+
+/**
+ * 선택한 표시 단위(원문/만/억/조)를 전 화면에서 공유하도록 저장
+ */
+export function saveDisplayScale(scale: DisplayScale): void {
+  try {
+    localStorage.setItem(SCALE_STORAGE_KEY, scale);
+  } catch {
+    // storage 접근 불가 환경 무시
+  }
+}
+
+/**
+ * 기업 비교 차이값(delta)도 금액 단위(원문/만/억/조)에 맞춰 포맷
+ */
+export function formatDeltaValue(delta: string | null, unit: string, scale: DisplayScale = 'base'): string {
+  if (delta === null) return 'N/A';
+  if (unit === '%p' || unit === '%') {
+    return `${delta} ${unit}`;
+  }
+  try {
+    return formatCurrencyAmount(delta, unit, scale);
+  } catch {
+    return `${delta} ${unit}`;
+  }
+}
