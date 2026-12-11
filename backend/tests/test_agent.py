@@ -471,29 +471,44 @@ def test_agent_route_carries_company_context_only_within_one_chat(
             return response.json()
 
         first = query("테스트기업1 재무제표 보여줘")
-        assert first["context"] == {"corp_codes": ["00000001"], "last_intent": "DETAIL"}
+        assert first["context"] == {
+            "corp_codes": ["00000001"],
+            "last_intent": "DETAIL",
+            "last_period": "current",
+        }
         followup = query("그럼 부채비율은?", context=first["context"])
         assert (followup["intent"], followup["status"]) == ("DETAIL", "OK")
         assert followup["detail"]["company"]["corp_code"] == "00000001"
+        assert "last_search" not in followup["context"]
         assert any("부채비율" in section["text"] for section in followup["analysis"]["sections"])
 
         compared = query("테스트기업1과 테스트기업2 비교해 줘")
         assert compared["context"] == {
             "corp_codes": ["00000001", "00000002"],
             "last_intent": "COMPARE",
+            "last_period": "current",
         }
         pair = query("그럼 두 회사 전기 영업이익률은?", context=compared["context"])
         assert (pair["intent"], pair["status"]) == ("COMPARE", "OK")
         assert pair["comparison"]["period"] == "previous"
-        assert pair["context"] == compared["context"]
+        assert pair["context"] == {
+            "corp_codes": ["00000001", "00000002"],
+            "last_intent": "COMPARE",
+            "last_period": "previous",
+        }
         assert pair["analysis"]["period"] == "previous"
         assert any("영업이익률" in section["title"] for section in pair["analysis"]["sections"])
 
-        # 새 방 및 명시되지 않은 복수 대상에서 기존 기업을 임의로 골라 조회하지 않는다.
+        # v8.0: COMPARE 직후에는 '비교' 키워드가 없어도 비교 후속 질문으로 이어받는다.
+        pair_no_kw = query("그럼 부채비율은?", context=compared["context"])
+        assert (pair_no_kw["intent"], pair_no_kw["status"]) == ("COMPARE", "OK")
+        assert pair_no_kw["comparison"]["period"] == "current"
+
+        # 새 방 및 SEARCH/초기 문맥에서 기업을 임의로 골라 조회하지 않는다.
         for clarification in (
             query("그럼 부채비율은?"),
             query("그럼 부채비율은?", context={"corp_codes": ["00000001"], "last_intent": None}),
-            query("그럼 부채비율은?", context=compared["context"]),
+            query("그럼 부채비율은?", context={"corp_codes": [], "last_intent": "SEARCH", "last_period": "current"}),
             query("그럼 두 회사 전기 영업이익률은?", context=first["context"]),
         ):
             assert clarification["status"] == "NEED_CLARIFICATION"
@@ -581,3 +596,66 @@ def test_agent_reports_missing_requested_comparison_value(agent_details):
     assert response.comparison is not None and response.analysis is not None
     assert "ANALYSIS_PARTIAL_FAILURE" in response.warnings
     assert "근거가 부족" in response.message
+
+
+def test_agent_v8_search_followup_and_context_transitions() -> None:
+    """HTTP /api/v1/agent/query에서 검색 후속(SK 계열사·AND·교체·기간)과 DETAIL 전환 시 last_search 생략을 검증한다."""
+    details = [
+        _make_detail("00134593", "034730", "SK", revenue_base=3000),
+        _make_detail("00164779", "000660", "SK하이닉스", revenue_base=2500),
+        _make_detail("00126380", "005930", "삼성전자", revenue_base=4000),
+    ]
+    repo = FakeRepository(details, _build_evidence(details))
+    finance = FakeFinanceService(details)
+    app = _build_agent_test_app()
+    service = AgentService(repo, finance, DefaultReportGenerator(None))
+    app.dependency_overrides[get_ready_state] = lambda: ReadyState("0" * 64, len(details))
+    app.dependency_overrides[get_agent_service] = lambda: service
+
+    with TestClient(app) as client:
+        r1 = client.post("/api/v1/agent/query", json={"question": "매출 추이가 성장중인 기업"})
+        assert r1.status_code == 200
+        b1 = r1.json()
+        assert b1["status"] == "OK"
+        assert b1["context"]["last_intent"] == "SEARCH"
+        assert b1["context"]["last_period"] == "current"
+        assert b1["context"]["last_search"]["trends"] == [
+            {"key": "revenue", "direction": "increasing"}
+        ]
+
+        # 스크린샷 시나리오: 여기서 SK 관련만 보여줘
+        r2 = client.post(
+            "/api/v1/agent/query",
+            json={"question": "여기서 SK 관련만 보여줘", "context": b1["context"]},
+        )
+        assert r2.status_code == 200
+        b2 = r2.json()
+        assert (b2["intent"], b2["status"]) == ("SEARCH", "OK")
+        assert b2["search"]["applied"]["query"] == "SK"
+        assert b2["search"]["applied"]["trends"] == [{"key": "revenue", "direction": "increasing"}]
+        assert {row["company"]["corp_name"] for row in b2["search"]["rows"]} == {"SK", "SK하이닉스"}
+
+        # NEED_CLARIFICATION 시 직전 유효 Context(last_search 포함)를 그대로 유지한다.
+        r_clar = client.post(
+            "/api/v1/agent/query",
+            json={"question": "그럼 당기는?", "context": b2["context"]},
+        )
+        assert r_clar.status_code == 200
+        b_clar = r_clar.json()
+        assert b_clar["status"] == "NEED_CLARIFICATION"
+        assert b_clar["context"] == b2["context"]
+
+        # DETAIL 전환 시 last_search 키는 반드시 생략된다.
+        r_det = client.post(
+            "/api/v1/agent/query",
+            json={"question": "삼성전자 전기 상세", "context": b2["context"]},
+        )
+        assert r_det.status_code == 200
+        b_det = r_det.json()
+        assert (b_det["intent"], b_det["status"]) == ("DETAIL", "OK")
+        assert b_det["context"] == {
+            "corp_codes": ["00126380"],
+            "last_intent": "DETAIL",
+            "last_period": "previous",
+        }
+        assert "last_search" not in b_det["context"]
