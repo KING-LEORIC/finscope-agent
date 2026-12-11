@@ -211,7 +211,7 @@ _NUMBER = r"(?:마이너스\s*|-\s*)?\d+(?:\.\d+)?"
 _RATIO_UNIT = r"(?:%|프로|퍼센트)"
 _UNIT = rf"(?:{_RATIO_UNIT}|억\s*원|조\s*원|원|달러)"
 _FILTER_RE = re.compile(
-    rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?(?:기준(?:으로)?\s*)?"
+    rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?(?:기준(?:[을를은는이가]|으로)?\s*)?"
     rf"(?P<num>{_NUMBER})\s*(?P<unit>{_UNIT})?\s*"
     rf"(?:에서\s*(?P<upper>{_NUMBER})\s*(?P<upper_unit>{_UNIT})?\s*(?:사이|까지)"
     rf"|(?P<op>{_OP_ALT})|(?:인\s*)?(?=기업|회사|종목|상장사))",
@@ -273,7 +273,8 @@ _DETAIL_KW_RE = re.compile(r"상세|재무\s*제표|정보")
 _PERIOD_RANGE_RE = re.compile(r"(?<![가-힣])(전전기|전기|당기)\s*부터\s*(전전기|전기|당기)\s*까지")
 _PERIOD_NAMES: dict[str, Period] = {"전전기": "two_back", "전기": "previous", "당기": "current"}
 _COMPANY_TOKEN_PERIOD_RE = re.compile(
-    r"(?:^|\s)(?P<period>전전기|전기|당기|2기\s*전)(?:[에의]|\s*기준(?:으로)?)?(?=\s|[,.?!]|$)"
+    r"(?:^|\s)(?P<period>전전기|전기|당기|2기\s*전)"
+    r"(?:[에의은는이가만도]|으로|로|\s*기준(?:으로)?)?(?=\s|[,.?!]|$)"
 )
 _TREND_WINDOW_RE = re.compile(
     r"(?<![0-9.,])(?P<count>[0-9]+(?:[.,][0-9]+)?)\s*(?:개\s*기수|개\s*기간|기)\s*(?=연속|동안|내내)"
@@ -321,6 +322,37 @@ _RANK_COUNT_RE = re.compile(
     r"(?:상위|하위|\btop)\s*(\d+)|(?:\s|^)(\d+)\s*(?:개(?!\s*(?:기수|기간|년|월|분기))|곳|건|명|위\s*까지)",
     re.IGNORECASE,
 )
+
+# v8.0 후속 검색 단서: 추가(ADD), 교체(REPLACE), 동일 조건 재사용(REUSE)
+_SEARCH_ADD_CUE_RE = re.compile(
+    r"(?:^|\s)(?:그\s*중(?:에서)?|이\s*중(?:에서)?|여기(?:서|에서)|"
+    r"(?:위|그|방금|이전)\s*(?:리스트|목록|결과)에서|결과에서|리스트에서|목록에서)"
+    r"(?=\s|[,.?!]|$)"
+)
+_SEARCH_REPLACE_CUE_RE = re.compile(
+    r"(?:으로|로)\s*(?:바꿔|변경|수정|고쳐|조정)|(?:바꿔|변경해|수정해|고쳐)\s*(?:줘|주세요|봐)?",
+)
+_SEARCH_REUSE_CUE_RE = re.compile(
+    r"(?:그|같은|이전|방금|위)\s*(?:검색\s*)?(?:조건|필터)(?:\s*(?:그대로|으로|로|에서))?"
+)
+_PERIOD_ONLY_FOLLOWUP_RE = re.compile(
+    r"^(?:(?:그럼|그러면|그렇다면|그럼에도|그리고|그럼요)\s*[,，]?\s*)?"
+    r"(?:전전기|전기|당기|2기\s*전)(?:[은는이가도만]|으로|로|\s*기준(?:으로)?)?"
+    r"(?:\s*(?:어때|어때요|어떤가요|보여줘|보여\s*줘|알려줘|알려\s*줘|봐줘|봐\s*줘))?[?.!]*$"
+)
+# 검색 결과 내 특정 기업명/그룹 키워드 필터링 시 제거할 불용어 및 조회 어미
+_QUERY_GROUP_CUE_RE = re.compile(
+    r"(?P<kw>[A-Za-z0-9가-힣&㈜().-]+)\s*(?:관련|계열사|계열|그룹)(?=\s|만|전체|기업|회사|[,.?!]|$)"
+)
+_QUERY_STOPWORDS = frozenset({
+    "그중", "그중에서", "이중", "이중에서", "여기서", "여기에서", "위", "그", "방금", "이전",
+    "리스트에서", "목록에서", "결과에서", "리스트", "목록", "결과",
+    "관련", "계열사", "계열", "그룹", "기업", "회사", "종목", "상장사",
+    "전체", "모두", "만", "도", "은", "는", "이", "가", "을", "를", "에", "에서", "의",
+    "보여줘", "보여주세요", "보여줄래", "찾아줘", "찾아주세요", "알려줘", "알려주세요",
+    "추려줘", "추려주세요", "골라줘", "골라주세요", "필터링", "필터", "해줘", "해주세요",
+    "줘", "주세요", "좀", "기준", "으로", "로", "인", "된", "있는", "포함", "해당",
+})
 _ENGLISH_UNSUPPORTED = re.compile(
     r"\b(?:stock prices?|share prices?|market cap(?:italization)?|price targets?|target prices?|"
     r"stock recommendations?|investment advice|dividend yield|latest news|quarterly|last quarter|"
@@ -430,6 +462,40 @@ def _unsupported(message: str) -> QueryPlan:
     )
 
 
+def _has_filter_contradiction(filters: list[Filter]) -> bool:
+    """동일 지표에 상충하는 하한·상한(예: <= 40 AND >= 50)이 있는지 검사한다."""
+    bounds: dict[str, list[Filter]] = {}
+    for f in filters:
+        bounds.setdefault(f["key"], []).append(f)
+
+    for key_filters in bounds.values():
+        low_val: Decimal | None = None
+        low_inc = True
+        high_val: Decimal | None = None
+        high_inc = True
+        for f in key_filters:
+            val = Decimal(f["value"])
+            op = f["op"]
+            if op in ("gt", "gte"):
+                inc = op == "gte"
+                if low_val is None or val > low_val or (val == low_val and not inc):
+                    low_val, low_inc = val, inc
+            elif op in ("lt", "lte"):
+                inc = op == "lte"
+                if high_val is None or val < high_val or (val == high_val and not inc):
+                    high_val, high_inc = val, inc
+            elif op == "eq":
+                if low_val is None or val > low_val:
+                    low_val, low_inc = val, True
+                if high_val is None or val < high_val:
+                    high_val, high_inc = val, True
+
+        if low_val is not None and high_val is not None:
+            if low_val > high_val:
+                return True
+            if low_val == high_val and not (low_inc and high_inc):
+                return True
+    return False
 def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> QueryPlan:
     """규칙과 LLM에서 만든 계획을 실행 전에 공통 기준으로 검증한다.
 
@@ -453,6 +519,12 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
             validated_req = schemas.SearchRequest.model_validate(plan_obj.search_request).to_internal()
         except ValidationError:
             return _clarification("검색 조건 형식이 올바르지 않습니다.", period=period)
+        # v8.0: 합친 필터에 모순(min > max 등)이 있으면 422 대신 재질문으로 안내한다.
+        if _has_filter_contradiction(validated_req["filters"]):
+            return _clarification(
+                "검색 조건에 서로 모순되는 범위가 있습니다. 조건을 확인해 주세요.",
+                period=validated_req["period"],
+            )
         return QueryPlan(
             state="READY",
             intent="SEARCH",
@@ -509,14 +581,25 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
     )
 
 
-def _extract_period(question: str) -> Period:
-    """질문의 회계 기간을 읽고 생략된 경우 당기로 처리한다."""
+def _extract_explicit_period(question: str) -> Period | None:
+    """질문에 회계 기간이 명시된 경우에만 Period를 반환하고, 생략 시 None을 반환한다."""
     # 기간 범위의 마지막 기를 결과 표의 기준으로 삼는다.
     if window := _PERIOD_RANGE_RE.search(question):
         return _PERIOD_NAMES[window[2]]
     if match := _COMPANY_TOKEN_PERIOD_RE.search(question):
         return _PERIOD_NAMES.get(match["period"], "two_back")
-    return "current"
+    return None
+
+
+def _extract_period(question: str) -> Period:
+    """질문의 회계 기간을 읽고 생략된 경우 당기로 처리한다."""
+    return _extract_explicit_period(question) or "current"
+
+
+def _context_period(context: Context) -> Period:
+    """문맥의 직전 기간을 반환한다. 구버전 Context(생략)는 current를 기본으로 사용한다."""
+    raw = context.get("last_period")
+    return raw if raw in VALID_PERIODS else "current"
 
 
 def _current_calendar_year() -> int:
@@ -715,21 +798,36 @@ def _clean_company_token(raw: str) -> str:
     return _COMPANY_SUBJECT_RE.sub("", text).strip()
 
 
-def _plan_followup_metric(question: str, context: Context, period: Period) -> QueryPlan | None:
-    """지표 후속 질문을 현재 방의 단일 기업이나 직전 비교 두 기업에 연결한다."""
+def _plan_followup_metric(
+    question: str, context: Context, explicit_period: Period | None
+) -> QueryPlan | None:
+    """지표 후속 질문을 현재 방의 단일 기업이나 직전 비교 기업들에 연결한다.
+
+    우선순위: 새 질문 명시 기간 > 직전 문맥 last_period > 기본값 current.
+    - last_intent == 'COMPARE'(2~5개): '비교' 키워드가 없어도 비교 후속으로 유지한다.
+    - last_intent in ('DETAIL', 'ANALYZE')(1개): 단일 기업 상세/분석으로 이어받는다.
+    """
     text = _COMPANY_TOKEN_PERIOD_RE.sub(" ", question).strip()
     match = _FOLLOWUP_METRIC_RE.fullmatch(text)
     if match is None:
         return None
 
+    # 후속 질문에서만 문맥의 last_period를 이어받는다(구버전 Context는 current 기본).
+    period = explicit_period or _context_period(context)
     codes = tuple(context["corp_codes"])
+    last_intent = context.get("last_intent")
+
     if match["pair"] or _COMPARE_CUE_RE.search(text):
-        if context["last_intent"] != "COMPARE" or len(codes) != 2:
+        if last_intent != "COMPARE" or not (2 <= len(codes) <= 5):
             return _clarification("비교할 두 기업의 이름 또는 종목코드를 입력해 주세요.", period=period)
         intent: Intent = "COMPARE"
+    elif last_intent == "COMPARE" and 2 <= len(codes) <= 5:
+        # v8.0 T12 #2: '그럼 당기 영업이익률은?'처럼 '비교' 키워드가 생략되어도
+        # 직전 의도가 COMPARE이면 비교 대상을 그대로 유지한다.
+        intent = "COMPARE"
     else:
-        # 새 방의 초기 선택값이나 여러 기업 중 첫 번째를 직전 조회 기업으로 간주하지 않는다.
-        if context["last_intent"] not in ("DETAIL", "ANALYZE") or len(codes) != 1:
+        # 새 방의 초기 선택값이나 단순 검색 결과에서 임의로 기업을 골라 조회하지 않는다.
+        if last_intent not in ("DETAIL", "ANALYZE") or len(codes) != 1:
             return _clarification("조회할 기업명 또는 종목코드를 입력해 주세요.", period=period)
         intent = "ANALYZE" if _ANALYSIS_KW_RE.search(text) else "DETAIL"
 
@@ -741,6 +839,168 @@ def _plan_followup_metric(question: str, context: Context, period: Period) -> Qu
         period=period,
         needs_analysis=True,
         message="",
+    )
+
+
+def _extract_followup_query(
+    question: str,
+    *,
+    has_structured_changes: bool,
+) -> str | None:
+    """검색 후속 질문에서 기업명·그룹 키워드(예: '여기서 SK 관련만 보여줘' -> 'SK')를 추출한다.
+
+    has_structured_changes가 True일 때는 명시적 '관련/계열사/그룹' 패턴만 확인해
+    추세·필터 문구가 query로 오인 유입되는 것을 막는다.
+    """
+    body = _SEARCH_ADD_CUE_RE.sub(" ", question)
+    body = _SEARCH_REUSE_CUE_RE.sub(" ", body)
+    body = _COMPANY_TOKEN_PERIOD_RE.sub(" ", body).strip(" ,./?!")
+
+    # 패턴 A: 'SK 관련만 보여줘', 'SK 계열사 전체' 등 그룹/관련 키워드 명시
+    if group_match := _QUERY_GROUP_CUE_RE.search(body):
+        kw = group_match["kw"].strip(" ,./?!")
+        if kw and kw.casefold() not in _QUERY_STOPWORDS and not _METRIC_RE.fullmatch(kw):
+            return kw
+
+    if has_structured_changes:
+        return None
+
+    # 패턴 B: 구조화 조건 변경이 없을 때 불용어/조회 어미를 제거해 핵심 키워드만 추출
+    tokens: list[str] = []
+    for raw_tok in re.split(r"\s+", body):
+        tok = raw_tok.strip(" ,./?!")
+        if not tok:
+            continue
+        # 'SK만', 'SK를'처럼 끝에 붙은 조사를 분리해 확인한다.
+        stem = re.sub(r"(?:관련|계열사|계열|그룹|기업|회사)?[만도은는이가을를에의]$", "", tok)
+        candidate = stem or tok
+        if (
+            candidate.casefold() in _QUERY_STOPWORDS
+            or tok.casefold() in _QUERY_STOPWORDS
+            or _METRIC_RE.fullmatch(candidate)
+        ):
+            continue
+        tokens.append(candidate)
+
+    if not tokens:
+        return None
+    joined = " ".join(tokens)
+    return joined if len(joined) <= 100 else None
+
+
+def _plan_search_followup(
+    q: str,
+    context: Context,
+    explicit_period: Period | None,
+    filters: list[Filter],
+    trends: list[Trend],
+) -> QueryPlan | None:
+    """검색 문맥(last_search)에 대한 AND 추가, 지표 교체, 기간/키워드 변경 후속 질문을 처리한다.
+
+    독립 질문에는 last_search를 적용하지 않으며, 후속 단서가 있는데 last_search가 없으면
+    NEED_CLARIFICATION으로 어떤 검색에 추가할지 되묻는다.
+    """
+    is_add = bool(_SEARCH_ADD_CUE_RE.search(q))
+    is_replace = bool(_SEARCH_REPLACE_CUE_RE.search(q))
+    is_reuse = bool(_SEARCH_REUSE_CUE_RE.search(q))
+    if not (is_add or is_replace or is_reuse):
+        return None
+
+    fallback_period = explicit_period or _context_period(context)
+    base = context.get("last_search")
+    if base is None:
+        return _clarification(
+            "이전 검색 조건이 없습니다. 먼저 검색 조건을 입력한 뒤 후속 질문을 해 주세요.",
+            period=fallback_period,
+        )
+
+    currency, curr_ok = _extract_currency(q)
+    if not curr_ok:
+        return _clarification("검색 통화를 KRW, USD, CNY, JPY 중 하나로 선택해 주세요.", period=fallback_period)
+    has_currency_cue = bool(
+        re.search(r"\b(?:KRW|USD|CNY|JPY)\b|원화|달러|위안|엔화", q, re.IGNORECASE)
+    )
+    next_currency = currency if has_currency_cue else base["currency"]
+    if next_currency != "KRW" and re.search(r"\d\s*(?:억\s*|조\s*)?원", q):
+        return _clarification("금액 조건의 단위와 조회 통화를 일치시켜 주세요.", period=fallback_period)
+
+    explicit_fs = _extract_fs_div(q)
+    next_fs_div = explicit_fs if explicit_fs is not None else base["fs_div"]
+
+    sort_cue = _SORT_CUE_RE.search(q)
+    next_sort = _extract_sort(q, sort_cue) if sort_cue else dict(base["sort"])
+
+    if re.search(r"(?:상위|하위|\btop)\s*\d+[.,]\d+", q, re.IGNORECASE):
+        return _clarification("순위 건수는 정수로 입력해 주세요.", period=fallback_period)
+    rank_count = _RANK_COUNT_RE.search(q)
+    page_size = int(rank_count[1] or rank_count[2]) if rank_count else 20
+    if not 1 <= page_size <= 100:
+        return _clarification("순위 조회는 1~100개로 지정해 주세요.", period=fallback_period)
+
+    if is_replace:
+        # '바꿔줘'는 새로 지정된 지표 키의 기존 조건 전체만 교체하고 나머지 조건은 유지한다.
+        replaced_filter_keys = {f["key"] for f in filters}
+        merged_filters: list[Filter] = [
+            dict(f) for f in base["filters"] if f["key"] not in replaced_filter_keys  # type: ignore[misc]
+        ]
+        merged_filters.extend(filters)
+
+        replaced_trend_keys = {t["key"] for t in trends}
+        merged_trends: list[Trend] = [
+            dict(t) for t in base["trends"] if t["key"] not in replaced_trend_keys  # type: ignore[misc]
+        ]
+        merged_trends.extend(trends)
+    else:
+        # '그중'/'여기서'/'위 리스트에서'는 기존 조건에 AND로 추가한다.
+        merged_filters = [dict(f) for f in base["filters"]]  # type: ignore[misc]
+        merged_filters.extend(filters)
+
+        merged_trends = [dict(t) for t in base["trends"]]  # type: ignore[misc]
+        existing_trends = {t["key"]: t["direction"] for t in merged_trends}
+        for t in trends:
+            prev_dir = existing_trends.get(t["key"])
+            if prev_dir is not None and prev_dir != t["direction"]:
+                return _clarification(
+                    "기존 추세 조건과 상충합니다. 조건을 바꾸려면 '~로 바꿔줘'로 요청해 주세요.",
+                    period=fallback_period,
+                )
+            if prev_dir is None:
+                merged_trends.append(t)
+                existing_trends[t["key"]] = t["direction"]
+
+    has_structured = bool(
+        filters or trends or explicit_period is not None or has_currency_cue
+        or explicit_fs is not None or sort_cue or rank_count
+    )
+    extracted_query = _extract_followup_query(q, has_structured_changes=has_structured)
+    next_query = extracted_query if extracted_query is not None else base["query"]
+
+    if not (has_structured or extracted_query is not None):
+        return _clarification(
+            "추가하거나 변경할 검색 조건(지표, 기간, 기업명 등)을 입력해 주세요.",
+            period=fallback_period,
+        )
+
+    merged_req: SearchRequest = {
+        "query": next_query,
+        "currency": next_currency,
+        "fs_div": next_fs_div,
+        "period": fallback_period,
+        "filters": merged_filters,
+        "trends": merged_trends,
+        "sort": next_sort,  # type: ignore[typeddict-item]
+        "page": 1,
+        "page_size": page_size,
+    }
+    return QueryPlan(
+        state="READY",
+        intent="SEARCH",
+        search_request=merged_req,
+        corp_codes=(),
+        period=fallback_period,
+        needs_analysis=bool(_ANALYSIS_KW_RE.search(q)),
+        message="",
+        rank_only=bool(_EXPLICIT_RANK.search(q)),
     )
 
 
@@ -905,9 +1165,10 @@ class AgentRouter:
             return _clarification("검색은 동시에 만족하는 조건만 지원합니다. 적용할 조건을 지정해 주세요.")
         if _ENGLISH_QUESTION_HEAD.search(q) and not re.search(r"[가-힣]", q):
             return None  # 영어 상세·비교의 종목코드를 한글 상세 규칙이 먼저 확정하지 않게 한다.
-        period = _extract_period(q)
-        if direct_lookup := self._plan_value_lookup(q, period):
-            return direct_lookup
+explicit_period = _extract_explicit_period(q)
+     period: Period = explicit_period or "current"
+     if direct_lookup := self._plan_value_lookup(q, period):
+         return direct_lookup
         if _RELATIVE_YEAR_RE.search(q):
             return _clarification("회계연도를 당기·전기·전전기 중에서 지정해 주세요.", period=period)
         q = _DETAIL_PERIOD_CUE_RE.sub(" ", q).strip()
@@ -924,8 +1185,17 @@ class AgentRouter:
         if not filters and any(w in q for w in ("두 조건 모두", "모두 적용", "둘 다")):
             return _clarification("적용할 구체적인 재무 조건을 함께 입력해 주세요.", period=period)
 
+        has_search_followup_cue = bool(
+            _SEARCH_ADD_CUE_RE.search(q)
+            or _SEARCH_REPLACE_CUE_RE.search(q)
+            or _SEARCH_REUSE_CUE_RE.search(q)
+        )
         # 기업을 생략한 지표 조회는 뒤쪽의 '알려 줄래' 같은 문구를 추세로 읽기 전에 처리한다.
-        if not filters and (followup := _plan_followup_metric(q, context, period)) is not None:
+        if (
+            not filters
+            and not has_search_followup_cue
+            and (followup := _plan_followup_metric(q, context, explicit_period)) is not None
+        ):
             return followup
 
         trends, trend_error = _extract_trends(q)
@@ -939,6 +1209,20 @@ class AgentRouter:
             return _clarification("연속 추세는 전전기부터 당기까지 3기 기준으로 조회합니다.", period=period)
         if (filters or trends) and re.search(r"또는|혹은|이거나", q):
             return _clarification("동시에 적용할 검색 조건을 지정해 주세요.", period=period)
+
+        # v8.0 검색 후속 질문(그중/여기서/위 리스트에서/바꿔줘/그 조건 그대로)을
+        # COMPARE/DETAIL의 그룹명 모호성 되묻기보다 먼저 처리한다.
+        if (
+            search_followup := _plan_search_followup(q, context, explicit_period, filters, trends)
+        ) is not None:
+            return search_followup
+
+        # v8.0: 마지막 지표를 저장하지 않으므로 기간만 단독 지정('그럼 당기는?') 시 재질문한다.
+        if not (filters or trends) and _PERIOD_ONLY_FOLLOWUP_RE.fullmatch(q):
+            return _clarification(
+                "조회할 지표나 검색 조건을 함께 입력해 주세요.",
+                period=explicit_period or _context_period(context),
+            )
 
         # 1) COMPARE
         targets, has_metric, is_compare = _split_compare_targets(q, self._repository)
@@ -1000,7 +1284,7 @@ class AgentRouter:
         )
         if is_search:
             # '찾아줘'나 '목록'만 있으면 조건 없는 전수 검색으로 넘어가지 않는다.
-            if not (filters or trends or fs_div or currency != "KRW" or sort_cue or re.search(r"원화|\\bKRW\\b|전체\\s*기업", q, re.IGNORECASE)):
+            if not (filters or trends or fs_div or currency != "KRW" or sort_cue or re.search(r"원화|\bKRW\b|전체\s*기업", q, re.IGNORECASE)):
                 return _clarification("검색할 지표, 조건 또는 정렬 기준을 지정해 주세요.", period=period)
             sort = _extract_sort(q, sort_cue)
             # 환산 없이 조회할 때 금액 조건과 결과의 통화 단위는 같아야 한다.
@@ -1120,6 +1404,23 @@ class AgentRouter:
             message="",
         )
 
+    @staticmethod
+    def _format_context_for_llm(context: Context) -> str:
+        """LLM 계획기에 전달할 v8.0 문맥 요약(기업·의도·기간·직전 검색 조건)을 생성한다."""
+        parts = [
+            f"문맥 기업: {context.get('corp_codes', [])}",
+            f"직전 의도: {context.get('last_intent')}",
+        ]
+        if "last_period" in context:
+            parts.append(f"직전 기간: {context['last_period']}")
+        if "last_search" in context:
+            ls = context["last_search"]
+            parts.append(
+                "직전 검색 조건: "
+                f"query={ls['query']!r}, currency={ls['currency']}, fs_div={ls['fs_div']}, "
+                f"filters={ls['filters']}, trends={ls['trends']}, sort={ls['sort']}"
+            )
+        return "\n".join(parts)
     def _plan_by_llm(
         self,
         q: str,
@@ -1127,7 +1428,7 @@ class AgentRouter:
         deadline: float,
         budget: RetryBudget,
     ) -> QueryPlan:
-        """질문과 대화에 나온 기업 코드를 LLM에 전달해 구조화된 계획을 받는다.
+        """질문과 v8.0 문맥(기업·의도·기간·검색 조건)을 LLM에 전달해 구조화된 계획을 받는다.
 
         전체 마감 시각과 호출별 시간 제한을 적용하고, 공유 재시도 횟수를 사용한다.
         응답에 포함된 기업명은 저장소에서 실제 기업 코드로 확인한다.
@@ -1139,18 +1440,22 @@ class AgentRouter:
                     "FinSight AI 질의 계획기. 허용 의도는 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED만 사용한다. "
                     "기업명은 company_queries에 문자열로 반환한다. "
                     "검색 계획에만 search_request를 채우고, 선택하지 않은 조건은 기본값이나 빈 배열을 사용한다. "
-                    "search_request.query는 명시된 기업명이나 코드 전용이다. 기업을 지정하지 않은 스크리닝은 query가 빈 문자열이다. "
+                    "search_request.query는 명시된 기업명이나 코드, 또는 직전 검색 결과 내 그룹·기업 키워드 필터링 전용이다. "
+                    "기업을 지정하지 않은 스크리닝은 query가 빈 문자열이다. "
                     "회사·지표·조건 문구를 query에 통째로 복사하지 않는다. 지표 임계값은 퍼센트 숫자를 그대로 쓴다. "
                     "예: debt ratio under 50 percent means key debt_ratio, op lt, value 50. "
                     "under/below는 lt, at most는 lte, over/above는 gt, at least는 gte다. "
-                    "기준이 모호하거나 조건을 하나라도 적용할 수 없으면 NEED_CLARIFICATION으로 반환한다. "
+                    "후속 질문 규칙: '그중'/'여기서'/'위 리스트에서'는 직전 검색 조건에 AND 추가(그룹·기업명 필터링 시 query 설정), "
+                    "'바꿔줘'/'변경해줘'는 해당 지표의 기존 조건만 교체하고 나머지 조건·기간을 유지한다. "
+                    "독립 질문에는 이전 검색 조건을 자동 적용하지 않는다. "
+                    "기간만 단독 지정('그럼 당기는?')하거나 기준이 모호하면 NEED_CLARIFICATION으로 반환한다. "
                     "영어 회사명은 company_queries에 그대로 쓰고, fiscal period 표현은 period에 반영한다. "
                     "영어의 단순 지표 숫자 조회는 DETAIL, explain/analyze는 ANALYZE, compare는 COMPARE로 처리한다."
                 ),
             },
             {
                 "role": "user",
-                "content": f"질문: {q}\n문맥 기업: {context.get('corp_codes', [])}",
+                "content": f"질문: {q}\n{self._format_context_for_llm(context)}",
             },
         ]
 
@@ -1187,9 +1492,15 @@ class AgentRouter:
             if isinstance(name, str) and (name := name.strip()):
                 # 모델이 넣은 회사명만 확인한다. 불명확한 대상을 지워 전수 검색으로 바꾸지 않는다.
                 resolution = resolve_company_target(name, self._repository)
-                if resolution.company is None or name.casefold() not in q.casefold():
+                if name.casefold() not in q.casefold():
                     return _clarification("기업명과 재무 검색 조건을 구분해 입력해 주세요.", period=period)
-                request = {**request, "query": resolution.company.corp_code}
+                if resolution.company is not None:
+                    request = {**request, "query": resolution.company.corp_code}
+                elif context.get("last_search") is not None and self._repository.resolve(name):
+                    # 검색 후속 질문에서 그룹/키워드 필터링('SK 관련')이면 키워드를 유지한다.
+                    request = {**request, "query": name}
+                else:
+                    return _clarification("기업명과 재무 검색 조건을 구분해 입력해 주세요.", period=period)
             return QueryPlan(
                 state="READY",
                 intent="SEARCH",
