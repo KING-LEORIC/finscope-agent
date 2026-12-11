@@ -699,6 +699,49 @@ def test_router_code_conflict_returns_clarification(empty_ctx: Context) -> None:
     assert p.state == "NEED_CLARIFICATION"
 
 
+@pytest.mark.parametrize(
+    ("question", "model_analysis", "expected"),
+    [
+        ("Compare Samsung Electronics and SK Hynix by operating margin.", False, True),
+        ("Compare the debt ratios of Samsung Electronics and SK Hynix.", False, True),
+        ("Compare the financial statements of Samsung Electronics and SK Hynix.", True, False),
+        ("Compare and explain Samsung Electronics and SK Hynix.", False, True),
+    ],
+)
+def test_english_compare_uses_question_to_determine_analysis(
+    router_repo, empty_ctx, question, model_analysis, expected
+):
+    """모델이 반대로 판단해도 영어 질문에 명시된 분석 범위를 따른다."""
+    llm = FakeLLMClient(
+        [{
+            "state": "READY",
+            "intent": "COMPARE",
+            "period": "previous",
+            "company_queries": ["Samsung Electronics", "SK Hynix"],
+            "needs_analysis": model_analysis,
+        }]
+    )
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo, llm_client=llm)
+
+    assert (result.state, result.intent, result.period) == ("READY", "COMPARE", "previous")
+    assert result.corp_codes == ("00126380", "00164779")
+    assert result.needs_analysis is expected
+
+
+@pytest.mark.parametrize(
+    ("question", "rank_only"),
+    [
+        ("List the bottom 3 companies by revenue growth two fiscal periods ago", True),
+        ("당기 매출액 상위 3개 기업을 보여줘", True),
+        ("List companies with debt ratio under 50%", False),
+    ],
+)
+def test_explicit_rank_marks_search_plan(router_repo, empty_ctx, question, rank_only):
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent, result.rank_only) == ("READY", "SEARCH", rank_only)
+
+
 def test_router_llm_fallback_resolves_name_and_retries_once(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
