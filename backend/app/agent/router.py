@@ -109,6 +109,9 @@ _UNSUPPORTED_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
+# 상장 종목코드로 확인한 별칭만 사용한다. 후보 검색 결과로 약칭을 추론하지 않는다.
+_VERIFIED_COMPANY_ALIASES = {"현대차": "005380", "네이버": "035420"}
+
 _METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
     ("영업이익률", "operating_margin"),
     ("영업이익율", "operating_margin"),  # 구어 검색에서 쓰이는 표기를 같은 지표로 연결한다.
@@ -129,6 +132,7 @@ _METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
     ("current_assets", "current_assets"),
     ("유동부채", "current_liabilities"),
     ("current_liabilities", "current_liabilities"),
+    ("영업활동현금흐름", "operating_cash_flow"),
     ("영업현금흐름", "operating_cash_flow"),
     ("operating_cash_flow", "operating_cash_flow"),
     ("영업이익", "operating_income"),
@@ -153,19 +157,20 @@ _METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
 
 _OP_PATTERNS: tuple[tuple[str, Literal["gte", "lte", "eq", "gt", "lt"]], ...] = (
     (r"(?:이상|>=)", "gte"),
-    (r"(?:초과|보다\s*큰|보다\s*높은|>)", "gt"),
+    (r"(?:초과|넘는|보다\s*큰|보다\s*높은|>)", "gt"),
     (r"(?:이하|<=)", "lte"),
     (r"(?:미만|보다\s*작은|보다\s*낮은|<)", "lt"),
     (r"(?:같은|동일|=)", "eq"),
 )
 
-_KEY_ALT = "|".join(re.escape(alias) for alias, _ in _METRIC_ALIASES)
 _OP_ALT = "|".join(pat for pat, _ in _OP_PATTERNS)
 # 자연어에서는 ‘부채 비율이’처럼 한글 지표명에 띄어쓰기와 조사가 붙을 수 있다.
 _FILTER_KEY_ALT = "|".join(
     re.escape(alias) if alias.isascii() else r"\s*".join(map(re.escape, alias))
     for alias, _ in _METRIC_ALIASES
 )
+_METRIC_RE = re.compile(_FILTER_KEY_ALT, re.IGNORECASE)
+_METRIC_KEY_BY_ALIAS = dict(_METRIC_ALIASES)
 _FILTER_RE = re.compile(
     rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?"
     # 백분율의 기호와 한글 표현을 모두 읽고, 검색 값은 같은 숫자로 전달한다.
@@ -180,15 +185,26 @@ _COMPARE_KW_RE = re.compile(r"(비교|\bvs\b|대비)", re.IGNORECASE)
 _COMPARE_REQUEST_RE = re.compile(
     r"비교(?=\s*(?:하고|해\s*(?:서|줘|주세요)|한\s*(?:뒤|후|다음)|분석|설명|요약|[.!?]|$))"
 )
-_COMPARE_SUBJECT_RE = re.compile(
-    r"(?:의\s+|\s+)(?:재무\s*(?:상태|현황|성과|제표|지표)|실적|수익성|안정성|성장성|현금흐름)"
-    r"(?:\s*[을를은는])?\s*$"
+_COMPANY_SUBJECT = (
+    rf"(?:최근\s+)?(?:재무\s*(?:상태|현황|성과|제표|지표)|재무|실적|수익성|안정성|성장성|"
+    rf"현금흐름|상세(?:\s+정보)?|정보|(?:전체|모든)\s*(?:재무\s*)?(?:항목|지표)|"
+    rf"지표|(?P<metric>{_FILTER_KEY_ALT}))"
 )
+_COMPANY_SUBJECT_RE = re.compile(
+    rf"(?:의\s*|\s+){_COMPANY_SUBJECT}\s*(?:[을를은는만])?$", re.IGNORECASE
+)
+_DETAIL_ACTION_RE = re.compile(
+    r"(?:분석|설명|요약|해석|진단|평가|보여|알려|조회)(?:\s*해)?(?:\s*(?:줘|주세요))?$"
+)
+_COMPANY_LIST_SEPARATOR_RE = re.compile(
+    r"\s*,\s*|\s+(?:및|하고|이랑|랑|vs|대비)\s+|[와과]\s+", re.IGNORECASE
+)
+_RANK_COUNT_RE = re.compile(r"(?:상위|하위)\s*(\d+)\s*(?:개|곳|건|명)?")
 _DETAIL_KW_RE = re.compile(r"(상세|재무제표|정보)")
 _CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
 _METRIC_LOOKUP_RE = re.compile(
     rf"^(?P<company>.+?)\s+(?:(?:전전기|전기|당기)\s+)?"
-    rf"(?:{_KEY_ALT}|재무\s*지표|지표)(?:\s*(?:을|를|은|는|만))?"
+    rf"(?:{_FILTER_KEY_ALT}|재무\s*지표|지표)(?:\s*(?:을|를|은|는|만))?"
     r"\s*(?:알려\s*줘|보여\s*줘|조회해\s*줘)[?.!]*$",
     re.IGNORECASE,
 )
@@ -218,35 +234,36 @@ class CompanyResolution:
 
 
 def resolve_company_target(query: str, repository: DataRepository) -> CompanyResolution:
-    """코드 일치, 기업명 일치, 단일 검색 후보 순으로 기업을 확정한다.
-
-    같은 우선순위에서 여러 기업이 일치하면 사용자가 선택할 후보를 반환한다.
-    """
+    """정확한 코드, 기업명, 검증된 약칭 순으로 기업을 확정한다."""
     q = query.strip()
     if not q:
         return CompanyResolution(status="not_found")
 
     candidates = repository.resolve(q)
-    if not candidates:
-        return CompanyResolution(status="not_found")
-
-    code_matches = [c for c in candidates if q in (c.corp_code, c.stock_code)]
+    code_matches = [c for c in candidates if q.upper() in (c.corp_code, c.stock_code)]
     if len(code_matches) == 1:
         return CompanyResolution(status="resolved", company=code_matches[0])
     if len(code_matches) > 1:
         return CompanyResolution(status="ambiguous", candidates=tuple(code_matches))
 
-    exact_name = [c for c in candidates if c.corp_name == q]
-    if not exact_name:
-        exact_name = [c for c in candidates if c.corp_name.casefold() == q.casefold()]
+    exact_name = [c for c in candidates if c.corp_name.casefold() == q.casefold()]
     if len(exact_name) == 1:
         return CompanyResolution(status="resolved", company=exact_name[0])
     if len(exact_name) > 1:
         return CompanyResolution(status="ambiguous", candidates=tuple(exact_name))
 
-    if len(candidates) == 1:
-        return CompanyResolution(status="resolved", company=candidates[0])
-    return CompanyResolution(status="ambiguous", candidates=tuple(candidates))
+    if stock_code := _VERIFIED_COMPANY_ALIASES.get(q.casefold()):
+        # 약칭의 대상이 현재 데이터에 있는지 정확한 종목코드로 다시 확인한다.
+        alias_matches = [c for c in repository.resolve(stock_code) if c.stock_code == stock_code]
+        if len(alias_matches) == 1:
+            return CompanyResolution(status="resolved", company=alias_matches[0])
+        if alias_matches:
+            return CompanyResolution(status="ambiguous", candidates=tuple(alias_matches))
+
+    # 현대차증권처럼 유일한 부분 일치 후보도 입력한 이름과 다른 기업일 수 있다.
+    if candidates:
+        return CompanyResolution(status="ambiguous", candidates=tuple(candidates))
+    return CompanyResolution(status="not_found")
 
 
 def _clarification(message: str, period: Period = "current") -> QueryPlan:
@@ -388,11 +405,10 @@ def _extract_fs_div(question: str) -> FsDiv | None:
 
 def _extract_filters(question: str) -> list[Filter]:
     """자연어 비교 표현을 공통 검색 필드와 Decimal 임계값으로 변환한다."""
-    alias_map = {k.casefold(): v for k, v in _METRIC_ALIASES}
     filters: list[Filter] = []
     for match in _FILTER_RE.finditer(question):
         raw_key = "".join(match.group("key").split()).casefold()
-        key = alias_map.get(raw_key)
+        key = _METRIC_KEY_BY_ALIAS.get(raw_key)
         if key is None:
             continue
         try:
@@ -429,26 +445,29 @@ def _rounded_ratio_filters(key: Key, target: Decimal) -> list[Filter]:
 
 
 def _extract_trends(question: str) -> tuple[list[Trend], bool]:
-    """매출·영업이익의 추세 조건과 증가·감소 표현의 충돌 여부를 반환한다."""
-    trends: list[Trend] = []
+    """지표마다 다음 지표가 나오기 전까지의 문구에서 추세 방향을 찾는다."""
+    matches = list(_METRIC_RE.finditer(question))
+    directions: dict[Key, Literal["increasing", "decreasing"]] = {}
     inc_kw = ("증가", "상승", "성장", "우상향")
     dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄어")
 
-    for target_key, kw_pat in (
-        ("revenue", r"매출액|매출(?!성장률|증가율)"),
-        ("operating_income", r"영업이익(?!률)"),
-    ):
-        if not re.search(kw_pat, question):
+    for idx, match in enumerate(matches):
+        key = _METRIC_KEY_BY_ALIAS["".join(match.group().split()).casefold()]
+        if key not in ("revenue", "operating_income"):
             continue
-        has_inc = any(w in question for w in inc_kw)
-        has_dec = any(w in question for w in dec_kw)
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(question)
+        clause = question[match.end():end]
+        has_inc = any(word in clause for word in inc_kw)
+        has_dec = any(word in clause for word in dec_kw)
         if has_inc and has_dec:
             return [], True
-        if has_inc:
-            trends.append({"key": target_key, "direction": "increasing"})
-        elif has_dec:
-            trends.append({"key": target_key, "direction": "decreasing"})
-    return trends, False
+        if has_inc or has_dec:
+            direction = "increasing" if has_inc else "decreasing"
+            # 같은 지표를 다시 언급한 경우에도 상충 조건을 놓치지 않는다.
+            if key in directions and directions[key] != direction:
+                return [], True
+            directions[key] = direction
+    return [{"key": key, "direction": direction} for key, direction in directions.items()], False
 
 
 def _extract_sort(question: str) -> Sort:
@@ -471,36 +490,55 @@ def _extract_sort(question: str) -> Sort:
 
 
 def _clean_company_token(raw: str) -> str:
-    """조회 표현과 끝에 붙은 조사를 걷어 기업명 검색에 쓸 문자열을 만든다."""
-    text = raw.strip()
-    text = re.sub(r"\b(전전기|전기|당기|기업|회사)\b", " ", text)
-    text = re.sub(
-        r"(수익성|안정성|성장성|현금흐름|재무제표|재무|실적|상세|분석|설명|요약|해석|진단|평가|비교|정보|보여줘|알려줘|조회|해줘)",
-        " ",
-        text,
-    )
-    text = re.sub(r"\s+", " ", text).strip(" ,./?!")
-    text = re.sub(r"(을|를|은|는|이|가|의|에|와|과)$", "", text).strip()
-    return text
+    """문장 끝의 조회 표현과 분석 주제를 기업명에서 분리한다."""
+    text = raw.strip(" ,./?!")
+    text = _DETAIL_ACTION_RE.sub("", text).strip()
+    # 기간을 문장 앞이나 기업명과 지표 사이에 지정할 수 있다.
+    text = re.sub(r"(?:^|\s)(?:전전기|전기|당기)(?=\s|$)", " ", text).strip()
+    if re.fullmatch(_COMPANY_SUBJECT, text, re.IGNORECASE):
+        return ""
+    text = _COMPANY_SUBJECT_RE.sub("", text)
+    return re.sub(r"(?:을|를|은|는|이|가|의|에|와|과)$", "", text).strip()
 
 
-def _split_compare_targets(question: str) -> list[str]:
-    """비교 질문에서 기업명 후보를 나누고 입력 순서대로 중복을 제거한다."""
-    # 비교 대상만 잘라낸다. 뒤의 ‘차이점을 분석’은 호출부가 원문으로 판정한다.
+def _split_compare_targets(question: str, repository: DataRepository) -> tuple[list[str], bool]:
+    """구분자가 없는 비교는 공백으로 나눈 항목이 모두 확인될 때만 허용한다."""
+    # 요청 뒤의 ‘차이점을 분석’은 버리고, 분석 여부는 원문으로 판단한다.
     request = _COMPARE_REQUEST_RE.search(question)
-    if request is not None and request.start() > 0:
+    if request is not None:
         question = question[:request.start()].strip()
-    # ‘SK하이닉스의 재무 상태를’처럼 기업명 뒤에 붙는 비교 항목을 제거한다.
-    question = _COMPARE_SUBJECT_RE.sub("", question)
-    cleaned = _COMPARE_KW_RE.sub(" ", question)
-    cleaned = re.sub(r"(전전기|전기|당기|수익성|안정성|성장성|재무|실적|분석|설명|해줘|보여줘)", " ", cleaned)
-    parts = re.split(r"(?:\s*,\s*|\s+및\s+|\s+하고\s+|\s+이랑\s+|\s+랑\s+|와\s+|과\s+)", cleaned)
-    targets: list[str] = []
-    for part in parts:
-        token = _clean_company_token(part)
-        if token and token not in targets:
-            targets.append(token)
-    return targets
+    subject = _COMPANY_SUBJECT_RE.search(question)
+    has_metric = subject is not None and subject["metric"] is not None
+    parts = _COMPANY_LIST_SEPARATOR_RE.split(question)
+    targets = [token for part in parts if (token := _clean_company_token(part))]
+    if len(targets) == 1:
+        tokens = targets[0].split()
+        # 공백이 포함된 정식 명칭을 먼저 확인한 뒤에만 기업 목록으로 읽는다.
+        if (
+            len(tokens) > 1
+            and resolve_company_target(targets[0], repository).status == "not_found"
+            and all(resolve_company_target(token, repository).status == "resolved" for token in tokens)
+        ):
+            targets = tokens
+    return list(dict.fromkeys(targets)), has_metric
+
+
+def _company_clarification(target: str, resolution: CompanyResolution, period: Period) -> QueryPlan:
+    """정확히 식별할 수 없는 기업을 안내하고 부분 일치 후보를 보여준다."""
+    if not resolution.candidates:
+        return _clarification(
+            f"'{target}'에 해당하는 상장기업을 찾지 못했습니다. 정확한 기업명 또는 종목코드를 입력해 주세요.",
+            period=period,
+        )
+    matches = sorted(
+        resolution.candidates,
+        key=lambda item: (not item.corp_name.casefold().startswith(target.casefold()), item.stock_code),
+    )
+    candidates = ", ".join(f"{item.corp_name}({item.stock_code})" for item in matches[:5])
+    return _clarification(
+        f"'{target}'을(를) 정확히 확인할 수 없습니다. 다음 후보를 확인해 주세요. {candidates}",
+        period=period,
+    )
 
 
 class AgentRouter:
@@ -594,7 +632,7 @@ class AgentRouter:
 
         # 1) COMPARE
         if _COMPARE_KW_RE.search(q):
-            targets = _split_compare_targets(q)
+            targets, has_metric = _split_compare_targets(q, self._repository)
             if not targets and context.get("corp_codes") and any(
                 w in q for w in ("이 기업", "해당 기업", "방금 기업")
             ):
@@ -607,11 +645,8 @@ class AgentRouter:
                 resolved_codes: list[str] = []
                 for t in targets:
                     res = resolve_company_target(t, self._repository)
-                    if res.status != "resolved" or res.company is None:
-                        return _clarification(
-                            f"기업 '{t}'을(를) 명확히 찾을 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.",
-                            period=period,
-                        )
+                    if res.company is None:
+                        return _company_clarification(t, res, period)
                     resolved_codes.append(res.company.corp_code)
                 codes = tuple(resolved_codes)
             return QueryPlan(
@@ -620,7 +655,7 @@ class AgentRouter:
                 search_request=None,
                 corp_codes=codes,
                 period=period,
-                needs_analysis=bool(_ANALYSIS_KW_RE.search(q)),
+                needs_analysis=has_metric or bool(_ANALYSIS_KW_RE.search(q)),
                 message="",
             )
 
@@ -649,6 +684,11 @@ class AgentRouter:
         )
         if is_search:
             sort = _extract_sort(q)
+            rank_count = _RANK_COUNT_RE.search(q)
+            page_size = int(rank_count[1]) if rank_count else 20
+            # 공통 검색 스키마의 최대 페이지 크기를 적용한다.
+            if not 1 <= page_size <= 100:
+                return _clarification("순위 조회는 1~100개로 지정해 주세요.", period=period)
             req: SearchRequest = {
                 "query": "",
                 "currency": currency,
@@ -658,7 +698,7 @@ class AgentRouter:
                 "trends": trends,
                 "sort": sort,
                 "page": 1,
-                "page_size": 20,
+                "page_size": page_size,
             }
             return QueryPlan(
                 state="READY",
@@ -682,11 +722,8 @@ class AgentRouter:
                 codes = tuple(context["corp_codes"][:1])
             elif target:
                 res = resolve_company_target(target, self._repository)
-                if res.status != "resolved" or res.company is None:
-                    return _clarification(
-                        "요청한 기업을 명확히 찾을 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.",
-                        period=period,
-                    )
+                if res.company is None:
+                    return _company_clarification(target, res, period)
                 codes = (res.company.corp_code,)
             else:
                 return _clarification("대상 기업명 또는 종목코드를 입력해 주세요.", period=period)
@@ -707,24 +744,8 @@ class AgentRouter:
     def _plan_metric_lookup(self, target: str, period: Period) -> QueryPlan:
         """명시된 기업의 상세 수치로 연결하고 비슷한 이름은 후보를 안내한다."""
         resolution = resolve_company_target(target, self._repository)
-        if resolution.company is None and resolution.status == "ambiguous":
-            # 입력으로 시작하는 기업을 먼저 보여주고 같은 그룹은 종목코드순으로 정렬한다.
-            matches = sorted(
-                resolution.candidates,
-                key=lambda item: (not item.corp_name.casefold().startswith(target.casefold()), item.stock_code),
-            )
-            candidates = ", ".join(
-                f"{item.corp_name}({item.stock_code})" for item in matches[:5]
-            )
-            return _clarification(
-                f"'{target}'에 해당하는 기업이 여러 곳입니다. 다음 중 기업명을 지정해 주세요. {candidates}",
-                period=period,
-            )
         if resolution.company is None:
-            return _clarification(
-                f"'{target}'에 해당하는 상장기업을 찾지 못했습니다. 정확한 기업명 또는 종목코드를 입력해 주세요.",
-                period=period,
-            )
+            return _company_clarification(target, resolution, period)
         return QueryPlan(
             state="READY",
             intent="DETAIL",
