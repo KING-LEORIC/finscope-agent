@@ -226,6 +226,15 @@ class AnalysisFacts:
 
 
 @dataclass(frozen=True)
+class ValueLookup:
+    """직접 조회할 지표와 사용자가 요청한 달력연도를 담는다."""
+
+    key: Key
+    label: str
+    requested_year: int | None = None
+
+
+@dataclass(frozen=True)
 class QueryPlan:
     state: Literal['READY', 'NEED_CLARIFICATION', 'UNSUPPORTED']
     intent: Intent
@@ -236,6 +245,7 @@ class QueryPlan:
     message: str
     # 순위 제외 정책은 Agent 내부 계획에서만 전달한다.
     rank_only: bool = False
+    value_lookup: ValueLookup | None = None
 
 
 class Context(TypedDict):
