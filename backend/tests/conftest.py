@@ -136,7 +136,7 @@ class FakeFinanceService:
             raise CompanyNotFoundError(corp_code=corp_code)
         return result
 
-    def screen(self, request: SearchRequest) -> SearchResult:
+    def screen(self, request: SearchRequest, *, rank_only: bool = False) -> SearchResult:
         ordered = [self._details[code] for code in sorted(self._details)]
         matched = [
             d
@@ -151,9 +151,16 @@ class FakeFinanceService:
         ]
 
         period = request["period"]
+        rank_key = request["sort"]["key"]
+        excluded_missing = 0
         all_rows: list[SearchRow] = []
         for d in matched:
             val_map = {(v.key, v.period): v for v in d.accounts + d.metrics}
+            if rank_only and rank_key != "corp_name":
+                point = val_map[rank_key, period]
+                if point.status != "OK" or point.value is None or not point.evidence_ids:
+                    excluded_missing += 1
+                    continue
             row_values = tuple(val_map[key, period] for key in ALL_KEYS)
             row_series = tuple(
                 s for s in d.series if s.key in ("revenue", "operating_income")
@@ -181,7 +188,7 @@ class FakeFinanceService:
             applied=request,
             universe_count=len(ordered),
             total=len(all_rows),
-            excluded_missing=0,
+            excluded_missing=excluded_missing,
             page=request["page"],
             page_size=request["page_size"],
             rows=paged_rows,
