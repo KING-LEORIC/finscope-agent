@@ -51,6 +51,19 @@ def _validate_schema(model_name: str, payload: object) -> None:
     Draft202012Validator(schema).validate(payload)
 
 
+@pytest.mark.parametrize("direction", ["any_decrease", "no_decrease"])
+def test_search_and_agent_contract_accept_counted_decline_trends(direction):
+    trend = {"key": "operating_income", "direction": direction}
+    payload = {"trends": [trend]}
+    _validate_schema("SearchRequest", payload)
+    assert schemas.SearchRequest.model_validate(payload).to_internal()["trends"] == [trend]
+
+    response = deepcopy(MOCK_EXAMPLES["agent_response"])
+    response["search"]["applied"]["trends"] = [trend]
+    _validate_schema("AgentResponse", response)
+    assert schemas.SearchResult.model_validate(response["search"]).applied.trends[0].direction == direction
+
+
 def test_fastapi_openapi_matches_contract_paths_operations_and_422_schema(
     client: TestClient,
 ) -> None:
