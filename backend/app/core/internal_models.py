@@ -227,11 +227,19 @@ class AnalysisFacts:
 
 @dataclass(frozen=True)
 class ValueLookup:
-    """직접 조회할 지표와 사용자가 요청한 달력연도를 담는다."""
+    """직접 조회할 지표와 사용자가 요청한 결산 연도를 담는다."""
 
     key: Key
     label: str
     requested_year: int | None = None
+    allow_latest_fallback: bool = False
+
+    def period_in(self, report_year: int) -> Period | None:
+        """연차 사업보고서의 당기·전기·전전기 열을 결산 연도에 대응시킨다."""
+        if self.requested_year is None:
+            return None
+        periods: dict[int, Period] = {0: 'current', 1: 'previous', 2: 'two_back'}
+        return periods.get(report_year - self.requested_year)
 
 
 @dataclass(frozen=True)
