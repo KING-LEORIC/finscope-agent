@@ -2679,7 +2679,8 @@
       "00000001",
       "00000002"
     ],
-    "last_intent": "COMPARE"
+    "last_intent": "COMPARE",
+    "last_period": "current"
   },
   "warnings": [
     "MOCK_DATA",

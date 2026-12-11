@@ -1,10 +1,10 @@
 # API SPEC | 요청·응답 통합 명세
 
-v7.5 · 2026-12-09 · D 계약 / B·C 생성 로직 / A 화면 연결
+v8.0 · 2026-12-11 · D 계약 / B·C 생성 로직 / A 화면 연결
 
 **사용 방법:** 필요한 API 하나를 선택한다. 요청 → 내부 처리 → 응답 예시 → 전체 필드 → 예외·시험 순서로 읽는다. 중첩 객체는 같은 문서의 공통 모델 링크로 이동한다. 큰 JSON 예시는 발췌이며 실제 구현에는 전체 fixture를 사용한다.
 
-백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로·필드·타입·필수 여부는 v7과 동일하다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.5는 보강 데이터셋으로 전환하며 v7.4의 SQLite 및 상장 매칭·갱신·Repository 내부 정책을 유지한다. 기존 HTTP 경로·타입·fixture는 변경하지 않는다.
+백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로 및 기존 필수 필드는 v7과 동일하며 v8.0은 Context 선택 필드를 확장한다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.5는 보강 데이터셋으로 전환하며 v7.4의 SQLite 및 상장 매칭·갱신·Repository 내부 정책을 유지한다. 기존 HTTP 경로와 비Agent 계약은 유지한다.
 
 ## 빠른 찾기
 | Method | Path | 요청 | 응답 | HTTP 오류 |
@@ -614,7 +614,7 @@ C: test_generator.py, test_live_llm.py / D: test_api.py, test_contract.py / A: p
 | 필드 | 타입 | 필수 | 기본값 | 제한 / 의미 |
 |---|---|---|---|---|
 | `question` | `string` | 필수 | — | 최소 길이 1; 최대 길이 1000; 공백만 입력 금지; 자연어 질문 |
-| `context` | [Context](#context) | 선택 | — | 선택 문맥; 제공 시 두 필드 필수 |
+| `context` | [Context](#context) | 선택 | — | 선택 문맥; 기존 두 필드 필수, 신규 두 필드 선택 |
 
 문맥 타입: [Context](#context). context는 생략 가능하지만 null은 허용하지 않는다. 문맥에서 사용한 코드도 검증하며 불명확하면 재질문한다.
 
@@ -636,7 +636,7 @@ C: test_generator.py, test_live_llm.py / D: test_api.py, test_contract.py / A: p
   "comparison": null,
   "analysis": null,
   "suggestions": ["예시기업 1을 분석해줘"],
-  "context": {"corp_codes": [], "last_intent": "SEARCH"},
+  "context": {"corp_codes": [], "last_intent": "SEARCH", "last_period": "current", "last_search": {"query": "", "currency": "KRW", "fs_div": null, "filters": [], "trends": [{"key": "operating_income", "direction": "decreasing"}], "sort": {"key": "revenue", "direction": "desc"}}},
   "warnings": ["MOCK_DATA", "UNIT_SCALE_UNVERIFIED"]
 }
 ```
@@ -811,6 +811,8 @@ D: test_router.py, test_agent.py, test_api.py, test_contract.py / A: pages.test.
 |---|---|---|---|
 | `corp_codes` | `CorpCode[]` | 최소 개수 0, 최대 개수 5, 중복 금지 | 검증된 후속 질문 대상 코드 최대 5개 |
 | `last_intent` | `Intent / null` | — | 마지막 의도 또는 null |
+| `last_period` | `Period` | 선택, null 금지 | 마지막 실제 적용 기간 |
+| `last_search` | `ContextSearch` | 선택, null 금지 | AppliedSearch 중 query/currency/fs_div/filters/trends/sort (모두 필수); last_period 필요 |
 
 #### ErrorResponse
 | 필드 | wire 타입 | 제한 | 의미 / UI |
@@ -869,10 +871,10 @@ request_id는 서버에서 발급하고 로그와 연결한다. details는 항�
 `fetch()`는 HTTP 4xx/5xx에서 자동 reject되지 않는다. res.ok 검사 후 오류 envelope를 읽는다. 200의 PARTIAL/fallback/unavailable/빈 결과는 HTTP 오류가 아니다. 200인데 JSON이 아니거나 필수 필드가 없으면 계약 오류로 처리하고 원시 응답을 화면에 노출하지 않는다. 네트워크 실패, JSON 파싱 실패, AbortError는 HTTP 업무 오류와 구분한다. 취소 및 이전 요청 응답은 현재 UI에 반영하지 않는다. 새 요청 시 loading; 같은 화면의 기존 결과를 유지한다면 이전 결과임을 명시한다. 비교 선택 변경 시 이전 결과 폐기.
 
 ## 10. 검증 및 인수인계
-[03_SDS.md](03_SDS.md)의 FastAPI/React 예시와 [07_TEST_PLAN.md](07_TEST_PLAN.md)를 사용한다. API 계약서가 HTTP JSON(wire) 기준이며 문서와 타입·fixture는 같은 변경 PR에서 동기화한다. TypeScript 단언만으로 런타임 검증되지 않는다. 실제 FastAPI 자동 생성 명세와 기준 API 계약서를 대조하고 46개 시나리오를 실행한다. 정적 fixture 검증은 실제 API/React 통합 테스트를 대체하지 않는다.
+[03_SDS.md](03_SDS.md)의 FastAPI/React 예시와 [07_TEST_PLAN.md](07_TEST_PLAN.md)를 사용한다. API 계약서가 HTTP JSON(wire) 기준이며 문서와 타입·fixture는 같은 변경 PR에서 동기화한다. TypeScript 단언만으로 런타임 검증되지 않는다. 실제 FastAPI 자동 생성 명세와 기준 API 계약서를 대조하고 48개 시나리오를 실행한다. 정적 fixture 검증은 실제 API/React 통합 테스트를 대체하지 않는다.
 
 ## v6 검증 요약 및 개발자 체크
-- `api_contract.json`: OpenAPI 3.1 형식의 저장소 내부 API 계약서(버전 4.1.0). FastAPI `/openapi.json`은 자동 생성 URL 그대로 유지. 7개 경로·38개 모델·기존 45개 응답 body 보존. 정상 요청/응답 필드 형태는 변경하지 않았지만 종전 잘못된 데이터의 허용 범위는 좁아졌다.
+- `api_contract.json`: OpenAPI 3.1 형식의 저장소 내부 API 계약서(버전 4.2.0). FastAPI `/openapi.json`은 자동 생성 URL 그대로 유지. 7개 경로·39개 모델·48개 응답 fixture (기존 46개 및 후속 질문 2개). v8.0은 Context 선택 필드 두 개와 ContextSearch 모델을 추가한다.
 - 구조 제약: 문자열 끝 개행 금지, 추세 키별 최대 1개, 상세 계정/기간 조합 각 1개, 시리즈 기간 및 키 커버리지, 검색 평균/값/시리즈 키, Agent 상태별 패널, unavailable의 빈 sections.
 - 의미 제약: [semantic_rules.py](contracts/semantic_rules.py), [validator.ts](contracts/examples/validator.ts). 원본 근거 존재/공식/반올림 전 수치는 서버에서 검증. 프론트는 구조 및 응답 내부 의미를 확인하되 서버 수치를 재계산하지 않는다. 단위 정책은 DATA SPEC 11절에 따른다. 기본 통화 단위 ×1을 적용하되 전수 미검증 경고는 필수이며 모든 검색 차트 기간의 금액 통화는 해당 기업 통화와 일치해야 한다.
 - 구조 검증 후 Pydantic model_validator/field_validator를 적용한다. JSON Schema lookahead는 Python `re.fullmatch`로 구현 후 자동 생성 명세에 동등한 제약을 표시한다. OpenAPI 표현 차이와 Pydantic custom validator의 차이는 유효·비유효 fixture 실행 결과로 비교한다. 
@@ -883,8 +885,19 @@ request_id는 서버에서 발급하고 로그와 연결한다. details는 항�
 - 통화는 KRW/USD/CNY/JPY 정확 일치만 허용(그 외 422). 최초 검색 `{}`은 KRW, 외화는 `{"currency":"USD"}` 등으로 명시한다. 통화 변경 시 기존 금액 필터 및 기업 비교 선택을 초기화하거나 명시적으로 재입력한다. 혼합 통화 비교는 409, Agent는 NEED_CLARIFICATION.
 - API 금액은 기본 통화 단위 문자열(×1), 원화 100억 원 이상은 `{"currency":"KRW","filters":[{"key":"revenue","op":"gte","value":"10000000000"}]}`. 외화도 선택 통화로 동일한 표시 배율을 적용할 수 있으나 환율 환산은 하지 않는다. 비율 필터는 기존 % 기준이며 단위 배율을 적용하지 않는다.
 - `UNIT_SCALE_UNVERIFIED`는 현재 원본의 표본 기반 단위 가정 한계를 나타낸다. 검색(빈 결과 포함), 상세, 비교, 유효 분석 및 해당 Agent 패널의 상위 응답에 반드시 포함한다. unavailable 단독·재질문·미지원은 예외. Evidence·Health는 기존 구조상 warnings가 없어 추가하지 않는다. 프론트는 근거 모달에도 공통 단위 가정 안내를 적용한다.
-- 기존 46개 HTTP 시나리오 외의 [외화 독립 합성 예제](contracts/currency_examples.json)는 USD/CNY/JPY 검색·상세, USD 동일 통화 비교 및 각각의 근거를 포함한다. 실제 외화 회사 및 실제 검색 엔진의 결과는 아니다. [외화 검사](contracts/validate_currency.py)와 기존 [부정 검사](contracts/validate_negative.py)를 실행한다.
+- 기존 48개 HTTP 시나리오 외의 [외화 독립 합성 예제](contracts/currency_examples.json)는 USD/CNY/JPY 검색·상세, USD 동일 통화 비교 및 각각의 근거를 포함한다. 실제 외화 회사 및 실제 검색 엔진의 결과는 아니다. [외화 검사](contracts/validate_currency.py)와 기존 [부정 검사](contracts/validate_negative.py)를 실행한다.
 
 
 ## v7.4 조회 범위 및 호환성
 검색·상세·비교·분석·Agent 모두 B의 동일 상장 매칭 집합을 사용한다. 제외된 기업의 직접 상세/비교/분석은 기존 COMPANY_NOT_FOUND(404), Agent는 기존 미존재/재질문 정책, 제외 근거는 EVIDENCE_NOT_FOUND(404). 검색 `excluded_missing`은 상장 후보 내 기존 결측 의미를 유지하며 상장 제외 기업(초기 seed 기준 189개)을 포함하지 않는다. 마지막 정상 목록이 있으면 KRX 장애만으로 503을 반환하지 않는다. 정상 목록이 없거나 DB가 미준비면 기존 503. JSON 예제는 합성 데이터이며 2,602를 강제하지 않는다. 거래정지·실시간 상장 확인 및 KRX 갱신일 UI 필드는 제공하지 않는다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
+
+## v8.0 후속 질문 공통 계약
+
+- 전체 대화 기록이 아닌 채팅방별 마지막 유효 Context를 누적 갱신한다. 서버는 요청 단위로 실행하며 DB/새 API/전체 기록 전달을 추가하지 않는다.
+- `corp_codes`, `last_intent`는 기존 필수 필드 유지. `last_period`와 `last_search`는 생략 가능하며 null은 금지한다. `last_search`가 있으면 `last_period`도 필요하다. 구버전 기록에서 기간이 없으면 current를 기본으로 사용한다.
+- `ContextSearch`는 AppliedSearch의 query, currency, fs_div, filters, trends, sort를 모두 포함한다. 기간은 last_period, 페이지와 건수는 저장하지 않는다. 기존 타입·제약 재사용.
+- 새 질문의 명시값 > 후속 질문에 한해 기존 문맥 > 기존 기본값. 독립 질문은 이전 검색 조건을 자동 적용하지 않는다. 명시 기업 우선. 모호한 참조는 NEED_CLARIFICATION.
+- `그중`은 AND로 추가, `바꿔줘`는 해당 지표의 기존 조건만 교체(동일 지표 범위 전체); 나머지 유지. 추세 중복·모순 또는 대상 불명확 시 재질문. 합쳐진 SearchRequest 전체를 다시 검증한다. 조건/기간 변경 시 page=1, 건수 생략 시 page_size=20. 기존 최대 조건 수 및 통화/FS 정책 유지.
+- OK/PARTIAL에서 유효 주 결과에 실제 적용한 기간을 기록. SEARCH는 search.applied에서 조건을 복사하고 기존 기업 저장 제한 유지. DETAIL/COMPARE/ANALYZE로 전환하면 last_search 생략. 기간은 검증된 실행 계획 및 결과 기준. 재질문/미지원은 검증된 이전 Context를 유지, HTTP 오류/취소/오래된 응답은 프론트가 기존 문맥 유지.
+- 마지막 지표 저장은 제외. `그럼 당기는?`처럼 지표가 필요한 조회에서 기간만 제시하면 재질문한다. 검색 문맥에서 `그 조건 그대로 전기로`는 기존 검색 조건 유지. 전체 이력 참조 및 특정 과거 대화 복귀는 제외.
+- 신규 채팅방은 기존 초기 기업 선택 정책 외 기간/검색 조건 없이 시작. 다른 방의 응답으로 현재 방 Context를 덮어쓰지 않는다. 프론트는 유효 응답 Context를 방별로 그대로 저장하고 다음 요청에 전달한다. 표시 조건은 search.applied 기준.

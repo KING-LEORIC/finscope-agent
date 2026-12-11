@@ -1254,7 +1254,8 @@
     "corp_codes": [
       "00000001"
     ],
-    "last_intent": "DETAIL"
+    "last_intent": "DETAIL",
+    "last_period": "current"
   },
   "warnings": [
     "LLM_UNAVAILABLE",

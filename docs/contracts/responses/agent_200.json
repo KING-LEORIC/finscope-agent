@@ -936,7 +936,24 @@
   ],
   "context": {
     "corp_codes": [],
-    "last_intent": "SEARCH"
+    "last_intent": "SEARCH",
+    "last_period": "current",
+    "last_search": {
+      "query": "",
+      "currency": "KRW",
+      "fs_div": null,
+      "filters": [],
+      "trends": [
+        {
+          "key": "operating_income",
+          "direction": "decreasing"
+        }
+      ],
+      "sort": {
+        "key": "revenue",
+        "direction": "desc"
+      }
+    }
   },
   "warnings": [
     "MOCK_DATA",

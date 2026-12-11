@@ -688,6 +688,55 @@
       "mock_key": "error_500",
       "expected_ui": "서버 오류·request_id 표시",
       "setup": "예기치 않은 내부 오류를 주입"
+    },
+    {
+      "id": "agent_followup_add_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "그중 영업이익이 3기간 연속 감소한 기업만",
+        "context": {
+          "corp_codes": [],
+          "last_intent": "SEARCH",
+          "last_period": "current",
+          "last_search": {
+            "query": "",
+            "currency": "KRW",
+            "fs_div": null,
+            "filters": [],
+            "trends": [],
+            "sort": {
+              "key": "revenue",
+              "direction": "desc"
+            }
+          }
+        }
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_followup_add_200.json",
+      "mock_key": "agent_followup_add_200_response",
+      "expected_ui": "기존 검색 조건 유지, 추세 추가"
+    },
+    {
+      "id": "agent_followup_clarify_200",
+      "method": "POST",
+      "path_template": "/api/v1/agent/query",
+      "path": "/api/v1/agent/query",
+      "request_body": {
+        "question": "그럼 당기는?",
+        "context": {
+          "corp_codes": [
+            "00000001"
+          ],
+          "last_intent": "DETAIL",
+          "last_period": "current"
+        }
+      },
+      "http_status": 200,
+      "response_file": "responses/agent_followup_clarify_200.json",
+      "mock_key": "agent_followup_clarify_200_response",
+      "expected_ui": "패널 없이 재질문, 문맥 유지"
     }
   ]
 }

@@ -1,0 +1,22 @@
+{
+  "intent": "DETAIL",
+  "status": "NEED_CLARIFICATION",
+  "message": "어떤 지표를 조회할까요?",
+  "search": null,
+  "detail": null,
+  "comparison": null,
+  "analysis": null,
+  "suggestions": [
+    "기업명을 입력하세요."
+  ],
+  "context": {
+    "corp_codes": [
+      "00000001"
+    ],
+    "last_intent": "DETAIL",
+    "last_period": "current"
+  },
+  "warnings": [
+    "MOCK_DATA"
+  ]
+}
