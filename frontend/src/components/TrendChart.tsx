@@ -13,12 +13,18 @@ import {
 // 차트 전용 유한 number 변환 헬퍼 참조 목적
 // - chartPoints : OK 및 유효 숫자만 그래프로 변환하고 결측은 null 유지
 import { chartPoints } from '../api/client';
+// 표시 단위 포맷터 참조 목적
+import {
+  type DisplayScale,
+  formatChartAxisTick,
+  formatCurrencyAmount,
+} from '../utils/formatters';
 // 시계열 데이터 타입 참조 목적
-// - Series : 3기간(전전기→전기→당기) 포인트 배열 타입 보장
-import type { Series } from '../api/types';
+// - Currency, Series : 3기간(전전기→전기→당기) 포인트 배열 타입 보장
+import type { Currency, Series } from '../api/types';
 
 /**
- * 3기간 재무 추이를 선 그래프로 그리되 결측 구간 연결을 금지(connectNulls=false)하고 툴팁에 원문을 유지하는 차트
+ * 3기간 재무 추이를 선 그래프로 그리되 결측 구간 연결을 금지(connectNulls=false)하고 선택 단위로 콤마·축·툴팁을 표시하는 차트
  */
 
 export type ChartSeriesItem = {
@@ -30,14 +36,35 @@ type TrendChartProps = {
   title: string;
   unit: string;
   items: ChartSeriesItem[];
+  scale?: DisplayScale;
 };
 
 const COLORS = ['#2563eb', '#7c3aed', '#059669', '#d97706', '#dc2626'];
 
+const SCALE_TAG: Record<DisplayScale, string> = {
+  base: '원문',
+  man: '만',
+  eok: '억',
+  jo: '조',
+};
+
+function formatTooltipRaw(raw: string, unit: string, scale: DisplayScale): string {
+  if (raw === 'N/A') return 'N/A';
+  if (unit === '%') return `${raw}%`;
+  if (unit === 'KRW' || unit === 'USD' || unit === 'CNY' || unit === 'JPY') {
+    try {
+      return formatCurrencyAmount(raw, unit as Currency, scale);
+    } catch {
+      return `${raw} ${unit}`;
+    }
+  }
+  return `${raw} ${unit}`;
+}
+
 /**
  * 동일 단위(금액 또는 %)의 1~5개 시계열을 단일 축 선 그래프로 렌더링
  */
-export function TrendChart({ title, unit, items }: TrendChartProps) {
+export function TrendChart({ title, unit, items, scale = 'base' }: TrendChartProps) {
   if (items.length === 0) return null;
 
   const basePoints = chartPoints(items[0].series);
@@ -54,24 +81,30 @@ export function TrendChart({ title, unit, items }: TrendChartProps) {
     return row;
   });
 
+  const unitLabel = unit === '%' ? '%' : `${unit} · ${SCALE_TAG[scale]}`;
+
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
+    <div className="fs-card p-4">
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-        <span className="text-xs text-slate-500">단위: {unit}</span>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <span className="fs-muted text-xs">단위: {unitLabel}</span>
       </div>
 
       <div className="h-64 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-            <XAxis dataKey="label" tick={{ fontSize: 12 }} />
-            <YAxis tick={{ fontSize: 11 }} width={72} />
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--fs-border, #e2e8f0)" />
+            <XAxis dataKey="label" tick={{ fontSize: 12, fill: 'var(--fs-text-muted, #64748b)' }} />
+            <YAxis
+              tick={{ fontSize: 11, fill: 'var(--fs-text-muted, #64748b)' }}
+              width={78}
+              tickFormatter={(v: number) => formatChartAxisTick(v, unit, scale)}
+            />
             <Tooltip
               formatter={(_val, _name, item) => {
                 const key = String(item.dataKey ?? '').replace('s_', 'raw_');
-                const raw = item.payload?.[key] ?? 'N/A';
-                return [`${raw} ${unit}`, String(item.name ?? '')];
+                const raw = String(item.payload?.[key] ?? 'N/A');
+                return [formatTooltipRaw(raw, unit, scale), String(item.name ?? '')];
               }}
             />
             {items.length > 1 && <Legend />}
@@ -94,7 +127,3 @@ export function TrendChart({ title, unit, items }: TrendChartProps) {
     </div>
   );
 }
-
-/**
- * 금액과 비율(%) 축 혼용을 피하고 connectNulls=false 및 원문 툴팁을 강제해 시각적 왜곡을 막는 차트 컴포넌트
- */
