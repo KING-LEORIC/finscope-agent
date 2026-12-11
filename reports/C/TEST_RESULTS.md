@@ -15,6 +15,7 @@
 | T07 | F07 | 첨부 Agent 예시 질문 수정 후 재검증 | 작업 트리 | 실제 SQLite·규칙 기반 HTTP 응답 · 기존 미충족 16건 개선, 기존 충족 84건 유지 · 백엔드 358개 통과 | 100/100 충족 | C · [재검증 기록](testing/agent-example-questions-retest.md) |
 | T07 | F07 | 첨부 Agent 예시 질문 500건 | `dev` / `9a7b993` | 실제 SQLite·규칙 기반 HTTP · 기대 상태 일치 299건, 조건까지 충족 245건, 미충족 255건 | 245/500 충족 | C · [질문별 결과](testing/agent-example-questions-500-results.md) |
 | T07 | F07 | 첨부 Agent 질문 500건 수정 후 재검증과 기존 100건 회귀 | `806ee1d` 기반 작업 트리 | 500건 245 → 488 충족 · 243건 개선 · 기존 100건 재통과 | 488/500 충족 | C · [수정 전후 검증 기록](testing/agent-example-questions-500-retest.md) |
+| T07 | F07 | 신규 Agent 질문 150건과 기존 600건 회귀 | `e910c61` | 신규 99/150 충족 · 기존 488/500 및 100/100 유지 · 최종 검증용 신규 100건 미실행 | 99/150 충족 | C · [유형별·문항별 결과](testing/agent-quality-150-results.md) |
 
 ### 500건 최초 시험의 주요 관측
 
