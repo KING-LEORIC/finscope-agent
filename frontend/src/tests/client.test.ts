@@ -19,6 +19,14 @@ import fixtures from '../api/fixtures/mock_examples.json';
  */
 
 describe('API 클라이언트 및 계약 검증', () => {
+  it.each(['any_decrease', 'no_decrease'])('Agent의 감소 횟수 조건 %s를 받아들인다', (direction) => {
+    const trend = { key: 'operating_income', direction };
+    const response = structuredClone(fixtures.agent_response);
+    response.search.applied.trends = [trend];
+    expect(validate('SearchRequest', { trends: [trend] })).toBe(true);
+    expect(validate('AgentResponse', response)).toBe(true);
+  });
+
   it('7개 엔드포인트의 정상 200 응답과 초기 목록({})을 통과시킨다', async () => {
     const client = createClient(validate, '', mockFetch());
 
