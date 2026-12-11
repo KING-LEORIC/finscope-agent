@@ -225,8 +225,9 @@ _KOREAN_NUMBER_RE = re.compile(
 _KOREAN_DIGITS = {name: value for value, name in enumerate("영일이삼사오육칠팔구")}
 _KOREAN_UNITS = {"십": 10, "백": 100, "천": 1000}
 _RELATIVE_YEAR_RE = re.compile(r"(?:작년|올해|재작년|금년|(?<!\d)\d{4}\s*년)(?!\d)")
-_THIS_YEAR_RE = re.compile(
-    r"(?<![가-힣\w])(?:올해|금년)(?:의|는|에|\s*기준(?:으로)?)?(?![가-힣\w])"
+_LOOKUP_YEAR_RE = re.compile(
+    r"(?<!\w)(?P<year>올해|금년|재작년|작년|[1-9]\d{3}\s*년(?:도)?)"
+    r"(?:의|는|에|은)?(?:\s*기준(?:으로)?)?(?!\w)"
 )
 _DETAIL_PERIOD_CUE_RE = re.compile(r"(?:지난해\s*대비|전년\s*대비|최근\s*결산\s*기준|(?:가장\s*)?최근\s*3\s*개년)")
 _FOREIGN_GROUP_RE = re.compile(r"외화|원화\s*(?:가\s*)?(?:아닌|제외)|krw\s*제외", re.IGNORECASE)
@@ -1066,35 +1067,40 @@ class AgentRouter:
         return None
 
     def _plan_value_lookup(self, question: str, period: Period) -> QueryPlan | None:
-        """단일 기업의 구어체 수치 조회와 올해 재무 지표 요청을 처리한다."""
+        """단일 기업과 지표가 명확한 수치 조회에서 결산 연도를 해석한다."""
         year_terms = _RELATIVE_YEAR_RE.findall(question)
-        has_this_year = year_terms in (["올해"], ["금년"]) and _THIS_YEAR_RE.search(question)
-        has_period_range = _PERIOD_RANGE_RE.search(question)
-        # 올해 질문에 별도 기수나 다른 연도가 함께 있으면 조회 대상을 임의로 바꾸지 않는다.
-        if has_period_range or (
-            year_terms and (not has_this_year or _COMPANY_TOKEN_PERIOD_RE.search(question))
+        year_match = _LOOKUP_YEAR_RE.search(question)
+        # 여러 연도나 연도와 기수가 함께 나오면 기존 기간 확인 경로에 맡긴다.
+        if _PERIOD_RANGE_RE.search(question) or (
+            year_terms and (len(year_terms) != 1 or year_match is None or _COMPANY_TOKEN_PERIOD_RE.search(question))
         ):
             return None
-        text = _THIS_YEAR_RE.sub(" ", question) if has_this_year else _COMPANY_TOKEN_PERIOD_RE.sub(" ", question)
+        text = _LOOKUP_YEAR_RE.sub(" ", question) if year_match else _COMPANY_TOKEN_PERIOD_RE.sub(" ", question)
         match = _VALUE_LOOKUP_RE.fullmatch(text.strip())
-        if match is None or (not has_this_year and not match["spoken"]):
+        if match is None or (year_match is None and not match["spoken"]):
             return None
         target = _clean_company_token(match["company"])
         resolution = _resolve_question_target(target, self._repository)
         if resolution.company is None:
             return _company_clarification(target, resolution, period)
         label = re.sub(r"\s+", "", match["key"])
+        year_term = year_match["year"] if year_match else ""
+        offsets = {"올해": 0, "금년": 0, "작년": 1, "재작년": 2}
+        requested_year = None
+        if year_term in offsets:
+            requested_year = _current_calendar_year() - offsets[year_term]
+        elif year_term:
+            requested_year = int(year_term[:4])
+        lookup = ValueLookup(_metric_key(label), label, requested_year, year_term in {"올해", "금년"})
         return QueryPlan(
             state="READY",
             intent="DETAIL",
             search_request=None,
             corp_codes=(resolution.company.corp_code,),
-            period=period,
+            period=lookup.period_in(resolution.company.bsns_year) or period,
             needs_analysis=False,
             message="",
-            value_lookup=ValueLookup(
-                _metric_key(label), label, _current_calendar_year() if has_this_year else None
-            ),
+            value_lookup=lookup,
         )
 
     def _plan_metric_lookup(
