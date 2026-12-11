@@ -6,6 +6,7 @@ import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Literal
 
@@ -28,6 +29,7 @@ from app.core.internal_models import (
     Sort,
     Trend,
     TrendDirection,
+    ValueLookup,
 )
 from app.core.protocols import DataRepository, LLMClient
 from app.core.semantic_rules import METRIC_KEYS
@@ -37,6 +39,7 @@ logger = logging.getLogger("finscope.agent.router")
 DEFAULT_LLM_CALL_TIMEOUT: float = 20.0
 VALID_PERIODS: tuple[Period, ...] = ("two_back", "previous", "current")
 SUPPORTED_CURRENCIES: tuple[Currency, ...] = ("KRW", "USD", "CNY", "JPY")
+_KST = timezone(timedelta(hours=9))
 
 
 def _strict_search_schema(schema: Any) -> Any:
@@ -222,6 +225,9 @@ _KOREAN_NUMBER_RE = re.compile(
 _KOREAN_DIGITS = {name: value for value, name in enumerate("영일이삼사오육칠팔구")}
 _KOREAN_UNITS = {"십": 10, "백": 100, "천": 1000}
 _RELATIVE_YEAR_RE = re.compile(r"(?:작년|올해|재작년|금년|(?<!\d)\d{4}\s*년)(?!\d)")
+_THIS_YEAR_RE = re.compile(
+    r"(?<![가-힣\w])(?:올해|금년)(?:의|는|에|\s*기준(?:으로)?)?(?![가-힣\w])"
+)
 _DETAIL_PERIOD_CUE_RE = re.compile(r"(?:지난해\s*대비|전년\s*대비|최근\s*결산\s*기준|(?:가장\s*)?최근\s*3\s*개년)")
 _FOREIGN_GROUP_RE = re.compile(r"외화|원화\s*(?:가\s*)?(?:아닌|제외)|krw\s*제외", re.IGNORECASE)
 
@@ -298,6 +304,12 @@ _METRIC_LOOKUP_RE = re.compile(
     rf"^(?P<company>.+?)(?:의\s*|\s+)(?:(?:전전기|전기|당기)\s+)?"
     rf"(?:{_FILTER_KEY_ALT}|재무\s*지표|지표)(?:\s*[을를은는만])?"
     r"(?:\s*(?:좀\s*)?(?:(?:알려|보여|조회\s*해)\s*(?:줘|주세요)|얼마(?:야|인가요)?|변화))?[?.!]*$",
+    re.IGNORECASE,
+)
+_VALUE_LOOKUP_RE = re.compile(
+    rf"^(?P<company>.+?)(?:의\s*|\s+)(?P<key>{_FILTER_KEY_ALT})(?:\s*[이가을를은는만])?"
+    r"(?:\s*(?:(?P<spoken>몇\s*(?:이냐|이야|인가요|입니까|이에요)|"
+    r"얼마\s*(?:야|냐|예요|인가요|입니까)?)|(?:알려|보여|조회\s*해)\s*(?:줘|주세요)))?[?.!]*$",
     re.IGNORECASE,
 )
 _SORT_CUE_RE = re.compile(
@@ -492,6 +504,7 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
         period=period,
         needs_analysis=needs_analysis,
         message=plan_obj.message,
+        value_lookup=plan_obj.value_lookup if plan_obj.intent == "DETAIL" else None,
     )
 
 
@@ -503,6 +516,11 @@ def _extract_period(question: str) -> Period:
     if match := _COMPANY_TOKEN_PERIOD_RE.search(question):
         return _PERIOD_NAMES.get(match["period"], "two_back")
     return "current"
+
+
+def _current_calendar_year() -> int:
+    """달력연도 표현은 서비스 기준인 한국 시간으로 해석한다."""
+    return datetime.now(_KST).year
 
 
 def _extract_currency(question: str) -> tuple[Currency, bool]:
@@ -887,6 +905,8 @@ class AgentRouter:
         if _ENGLISH_QUESTION_HEAD.search(q) and not re.search(r"[가-힣]", q):
             return None  # 영어 상세·비교의 종목코드를 한글 상세 규칙이 먼저 확정하지 않게 한다.
         period = _extract_period(q)
+        if direct_lookup := self._plan_value_lookup(q, period):
+            return direct_lookup
         if _RELATIVE_YEAR_RE.search(q):
             return _clarification("회계연도를 당기·전기·전전기 중에서 지정해 주세요.", period=period)
         q = _DETAIL_PERIOD_CUE_RE.sub(" ", q).strip()
@@ -1044,6 +1064,38 @@ class AgentRouter:
             )
 
         return None
+
+    def _plan_value_lookup(self, question: str, period: Period) -> QueryPlan | None:
+        """단일 기업의 구어체 수치 조회와 올해 재무 지표 요청을 처리한다."""
+        year_terms = _RELATIVE_YEAR_RE.findall(question)
+        has_this_year = year_terms in (["올해"], ["금년"]) and _THIS_YEAR_RE.search(question)
+        has_period_range = _PERIOD_RANGE_RE.search(question)
+        # 올해 질문에 별도 기수나 다른 연도가 함께 있으면 조회 대상을 임의로 바꾸지 않는다.
+        if has_period_range or (
+            year_terms and (not has_this_year or _COMPANY_TOKEN_PERIOD_RE.search(question))
+        ):
+            return None
+        text = _THIS_YEAR_RE.sub(" ", question) if has_this_year else _COMPANY_TOKEN_PERIOD_RE.sub(" ", question)
+        match = _VALUE_LOOKUP_RE.fullmatch(text.strip())
+        if match is None or (not has_this_year and not match["spoken"]):
+            return None
+        target = _clean_company_token(match["company"])
+        resolution = _resolve_question_target(target, self._repository)
+        if resolution.company is None:
+            return _company_clarification(target, resolution, period)
+        label = re.sub(r"\s+", "", match["key"])
+        return QueryPlan(
+            state="READY",
+            intent="DETAIL",
+            search_request=None,
+            corp_codes=(resolution.company.corp_code,),
+            period=period,
+            needs_analysis=False,
+            message="",
+            value_lookup=ValueLookup(
+                _metric_key(label), label, _current_calendar_year() if has_this_year else None
+            ),
+        )
 
     def _plan_metric_lookup(
         self, target: str, period: Period, *, analyze: bool = False
