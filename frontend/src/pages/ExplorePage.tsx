@@ -223,11 +223,9 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           </p>
         </div>
 
+        {/* 하단 플로팅 비교 바·상단 메뉴와 중복되는 우상단 비교 버튼 제거 후 단위 토글만 유지 */}
         <div className="flex flex-wrap items-center gap-2">
           {scaleToggle}
-          <Link to="/compare" className="fs-btn-primary rounded-lg px-4 py-2 text-sm font-semibold shadow-xs">
-            선택 기업 비교 ({selectedCodes.length}/5)
-          </Link>
         </div>
       </div>
 
