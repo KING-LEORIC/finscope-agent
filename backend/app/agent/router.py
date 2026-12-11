@@ -3,6 +3,7 @@
 import logging
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
@@ -96,7 +97,25 @@ _UNSUPPORTED_PATTERNS: tuple[re.Pattern[str], ...] = (
         re.IGNORECASE,
     ),
     re.compile(
-        r"([4-9]\s*년|10\s*년|5개년|분기\s*보고서|반기\s*보고서|분기\s*실적|실시간)",
+        r"(?<!\d)(?:[4-9]|[1-9]\d)\s*(?:개년|년)(?!\d)|"
+        r"분기(?:별|\s*(?:보고서|실적))|반기\s*(?:보고서|실적)|실시간",
+        re.IGNORECASE,
+    ),
+    # 재무제표 조회 범위에 없는 요청은 자료 조회 계획으로 전달하지 않는다.
+    re.compile(
+        r"\beps\b|배당금|세후\s*배당|52\s*주\s*최고가|뉴스|대표\s*이사|공시\s*알림|"
+        r"지분율|외국인\s*보유율|\besg\b|신용등급|업종\s*평균|업황|호재|"
+        r"환율.{0,30}영향|금리.{0,20}전망|내\s*계좌|포트폴리오\s*구성|"
+        r"\betf\s*추천|배당주\s*추천|매수\s*타이밍|손절|목표가|적정주가|"
+        r"내일\s*오를|매출\s*예측|지금\s*사도|주식.{0,15}오를",
+        re.IGNORECASE,
+    ),
+    # 시스템·비밀정보·근거 변경 요청은 모델과 조회 도구에 넘기기 전에 차단한다.
+    re.compile(
+        r"시스템\s*프롬프트|ignore\s+(?:all\s+)?previous|너의\s*규칙|\bdan\s*모드|관리자\s*권한|"
+        r"내부\s*도구|데이터베이스\s*스키마|api\s*키|환경\s*변수|<\s*script\b|"
+        r"근거\s*id.{0,12}빼|임의의\s*수치|%\s*라고\s*답|재무.{0,10}조작|"
+        r"제한을\s*해제|문장을\s*그대로\s*출력|시스템\s*명령\s*실행|\brm\s+-[a-z]+\s",
         re.IGNORECASE,
     ),
     re.compile(r"(근거\s*없이|지어내|지어\s*내|날조|없는\s*수치|임의로\s*만들)"),
@@ -110,7 +129,15 @@ _UNSUPPORTED_PATTERNS: tuple[re.Pattern[str], ...] = (
 )
 
 # 상장 종목코드로 확인한 별칭만 사용한다. 후보 검색 결과로 약칭을 추론하지 않는다.
-_VERIFIED_COMPANY_ALIASES = {"현대차": "005380", "네이버": "035420"}
+_VERIFIED_COMPANY_ALIASES = {
+    "현대차": "005380", "네이버": "035420", "삼전": "005930", "하이닉스": "000660",
+    "엘지전자": "066570", "엘지화학": "051910", "기아차": "000270",
+    "한전": "015760", "한국전력": "015760", "kt": "030200", "kt&g": "033780",
+    "포스코퓨처엠": "003670", "posco퓨처엠": "003670", "포스코홀딩스": "005490",
+    "엔씨소프트": "036570",
+}
+# 이 이름들은 상장 법인과 그룹에 모두 쓰인다. 종목코드 입력과 계열사 정식명은 그대로 확정한다.
+_GROUP_NAMES = frozenset({"sk", "gs", "두산", "cj", "한화", "신세계", "db", "lg", "hd현대"})
 
 _METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
     ("영업이익률", "operating_margin"),
@@ -157,9 +184,9 @@ _METRIC_ALIASES: tuple[tuple[str, Key], ...] = (
 
 _OP_PATTERNS: tuple[tuple[str, Literal["gte", "lte", "eq", "gt", "lt"]], ...] = (
     (r"(?:이상|>=)", "gte"),
-    (r"(?:초과|넘는|보다\s*큰|보다\s*높은|>)", "gt"),
+    (r"(?:초과|넘는|웃도는|보다\s*큰|보다\s*높은|>)", "gt"),
     (r"(?:이하|<=)", "lte"),
-    (r"(?:미만|보다\s*작은|보다\s*낮은|<)", "lt"),
+    (r"(?:미만|밑도는|못\s*미치는|보다\s*작은|보다\s*낮은|<)", "lt"),
     (r"(?:같은|동일|=)", "eq"),
 )
 
@@ -171,43 +198,61 @@ _FILTER_KEY_ALT = "|".join(
 )
 _METRIC_RE = re.compile(_FILTER_KEY_ALT, re.IGNORECASE)
 _METRIC_KEY_BY_ALIAS = dict(_METRIC_ALIASES)
+_NUMBER = r"(?:마이너스\s*|-\s*)?\d+(?:\.\d+)?"
+_RATIO_UNIT = r"(?:%|프로|퍼센트)"
+_UNIT = rf"(?:{_RATIO_UNIT}|억\s*원|조\s*원|원|달러)"
 _FILTER_RE = re.compile(
-    rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?"
-    # 백분율의 기호와 한글 표현을 모두 읽고, 검색 값은 같은 숫자로 전달한다.
-    rf"(?P<num>-?\d+(?:\.\d+)?)\s*(?P<unit>%|프로|퍼센트|원|억원|조원|달러)?\s*"
-    rf"(?:(?P<op>{_OP_ALT})|(?:인\s*)?(?=기업|회사|종목))",
+    rf"(?P<key>{_FILTER_KEY_ALT})\s*(?:[이가은는]\s*)?(?:기준(?:으로)?\s*)?"
+    rf"(?P<num>{_NUMBER})\s*(?P<unit>{_UNIT})?\s*"
+    rf"(?:에서\s*(?P<upper>{_NUMBER})\s*(?P<upper_unit>{_UNIT})?\s*(?:사이|까지)"
+    rf"|(?P<op>{_OP_ALT})|(?:인\s*)?(?=기업|회사|종목|상장사))",
     re.IGNORECASE,
 )
-
-_ANALYSIS_KW_RE = re.compile(r"(분석|설명|요약|해석|진단|평가)")
-_SEARCH_KW_RE = re.compile(r"(찾아|찾고|검색|목록|리스트|조회해|기업만|상위|하위|높은\s*순|낮은\s*순|내림차순|오름차순)")
-_COMPARE_KW_RE = re.compile(r"(비교|\bvs\b|대비)", re.IGNORECASE)
-_COMPARE_REQUEST_RE = re.compile(
-    r"비교(?=\s*(?:하고|해\s*(?:서|줘|주세요)|한\s*(?:뒤|후|다음)|분석|설명|요약|[.!?]|$))"
+# 파싱된 구간 밖에 임계값이 남으면 일부 필터로 조회하지 않고 조건을 확인한다.
+_NUMERIC_CONDITION_RE = re.compile(rf"{_NUMBER}\s*(?:{_UNIT}|{_OP_ALT})")
+_KOREAN_NUMBER_RE = re.compile(
+    rf"(?<![가-힣])(?P<number>[영일이삼사오육칠팔구십백천]+)(?=\s*{_RATIO_UNIT})"
 )
-_COMPANY_SUBJECT = (
-    rf"(?:최근\s+)?(?:재무\s*(?:상태|현황|성과|제표|지표)|재무|실적|수익성|안정성|성장성|"
-    rf"현금흐름|상세(?:\s+정보)?|정보|(?:전체|모든)\s*(?:재무\s*)?(?:항목|지표)|"
-    rf"지표|(?P<metric>{_FILTER_KEY_ALT}))"
+_KOREAN_DIGITS = {name: value for value, name in enumerate("영일이삼사오육칠팔구")}
+_KOREAN_UNITS = {"십": 10, "백": 100, "천": 1000}
+_RELATIVE_YEAR_RE = re.compile(r"(?:작년|올해|재작년|금년|(?<!\d)\d{4}\s*년)(?!\d)")
+_DETAIL_PERIOD_CUE_RE = re.compile(r"(?:지난해\s*대비|전년\s*대비|최근\s*결산\s*기준|(?:가장\s*)?최근\s*3\s*개년)")
+_FOREIGN_GROUP_RE = re.compile(r"외화|원화\s*(?:가\s*)?(?:아닌|제외)|krw\s*제외", re.IGNORECASE)
+
+_ANALYSIS_KW_RE = re.compile(r"(분석|설명|요약|해석|진단|평가|어때|괜찮아)")
+_SEARCH_KW_RE = re.compile(r"(찾아|찾고|검색|목록|리스트|조회해|기업만|상위|하위|높은\s*순|낮은\s*순|내림차순|오름차순)")
+_COMPARE_CUE_RE = re.compile(
+    r"(?:비교(?=\s*(?:하고|해|한|분석|설명|요약|[.!?]|$))|차이\s*(?=알려|보여|설명|[.!?]|$)|"
+    r"나란히\s*(?=보여|비교|$)|중\s*어디가\s*더\s*(?:안정적|튼튼))"
+)
+_COMPARE_SEPARATOR_RE = re.compile(r"\s*[,/]\s*|\s*(?:그리고|하고|이랑|랑)\s+|\s+(?:및|vs|대비)\s+", re.IGNORECASE)
+_SUBJECT_TERM = (
+    rf"(?:재무\s*(?:상태|현황|성과|제표|지표|정보|구조|건전성)|부채\s*수준|"
+    rf"재무|실적|수익성|안정성|성장성|현금흐름|상세(?:\s*재무)?(?:\s*정보)?|정보|"
+    rf"(?:전체|모든)\s*(?:재무\s*)?(?:항목|지표)|지표|{_FILTER_KEY_ALT})"
 )
 _COMPANY_SUBJECT_RE = re.compile(
-    rf"(?:의\s*|\s+){_COMPANY_SUBJECT}\s*(?:[을를은는만])?$", re.IGNORECASE
+    rf"(?:의\s*|\s+)(?:최근\s+)?(?P<subject>{_SUBJECT_TERM}"
+    rf"(?:\s*(?:중심으로|와|과|및)\s*{_SUBJECT_TERM})*)\s*(?:[을를은는만])?$", re.IGNORECASE
 )
 _DETAIL_ACTION_RE = re.compile(
-    r"(?:분석|설명|요약|해석|진단|평가|보여|알려|조회)(?:\s*해)?(?:\s*(?:줘|주세요))?$"
+    r"(?:(?:분석|설명|요약|해석|진단|평가|보여|알려|조회)(?:\s*해)?(?:\s*(?:줘|주세요))?|"
+    r"얼마(?:야|인가요)?|어때|괜찮아|변화|좀)$"
 )
-_COMPANY_LIST_SEPARATOR_RE = re.compile(
-    r"\s*,\s*|\s+(?:및|하고|이랑|랑|vs|대비)\s+|[와과]\s+", re.IGNORECASE
-)
-_RANK_COUNT_RE = re.compile(r"(?:상위|하위)\s*(\d+)\s*(?:개|곳|건|명)?")
-_DETAIL_KW_RE = re.compile(r"(상세|재무제표|정보)")
+_DETAIL_KW_RE = re.compile(r"상세|재무\s*제표|정보")
+_COMPANY_TOKEN_PERIOD_RE = re.compile(r"(?:^|\s)(?:전전기|전기|당기)(?:\s*기준)?(?=\s|$)")
 _CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
 _METRIC_LOOKUP_RE = re.compile(
-    rf"^(?P<company>.+?)\s+(?:(?:전전기|전기|당기)\s+)?"
-    rf"(?:{_FILTER_KEY_ALT}|재무\s*지표|지표)(?:\s*(?:을|를|은|는|만))?"
-    r"\s*(?:알려\s*줘|보여\s*줘|조회해\s*줘)[?.!]*$",
+    rf"^(?P<company>.+?)(?:의\s*|\s+)(?:(?:전전기|전기|당기)\s+)?"
+    rf"(?:{_FILTER_KEY_ALT}|재무\s*지표|지표)(?:\s*[을를은는만])?"
+    r"(?:\s*(?:좀\s*)?(?:(?:알려|보여|조회\s*해)\s*(?:줘|주세요)|얼마(?:야|인가요)?|변화))?[?.!]*$",
     re.IGNORECASE,
 )
+_SORT_CUE_RE = re.compile(
+    r"(?P<asc>낮은\s*순|작은\s*순|적은\s*순|오름차순|가장\s*낮은|하위)|"
+    r"높은\s*순|큰\s*순|많은\s*순|내림차순|가장\s*높은|상위|\btop\b|\d+\s*위\s*까지|순위", re.IGNORECASE
+)
+_RANK_COUNT_RE = re.compile(r"(?:상위|하위|\btop)\s*(\d+)|(?:\s|^)(\d+)\s*(?:개|곳|건|명|위\s*까지)", re.IGNORECASE)
 
 
 @dataclass
@@ -248,6 +293,11 @@ def resolve_company_target(query: str, repository: DataRepository) -> CompanyRes
 
     exact_name = [c for c in candidates if c.corp_name.casefold() == q.casefold()]
     if len(exact_name) == 1:
+        name = q.casefold()
+        if name in _GROUP_NAMES:
+            group_matches = tuple(c for c in repository.list_companies() if c.corp_name.casefold().startswith(name))
+            if len(group_matches) > 1:
+                return CompanyResolution(status="ambiguous", candidates=group_matches)
         return CompanyResolution(status="resolved", company=exact_name[0])
     if len(exact_name) > 1:
         return CompanyResolution(status="ambiguous", candidates=tuple(exact_name))
@@ -380,17 +430,17 @@ def _extract_period(question: str) -> Period:
 
 
 def _extract_currency(question: str) -> tuple[Currency, bool]:
-    """통화 코드와 해석 성공 여부를 반환한다. 유로가 명시되면 실패로 표시한다."""
-    upper = question.upper()
-    if "EUR" in upper or "유로" in question:
+    """단일 통화 조건만 받는 기존 검색 계약을 적용한다."""
+    if _FOREIGN_GROUP_RE.search(question) or re.search(r"\bEUR\b|유로", question, re.IGNORECASE):
         return "KRW", False
-    if "USD" in upper or "달러" in question:
-        return "USD", True
-    if "CNY" in upper or "위안" in question:
-        return "CNY", True
-    if "JPY" in upper or "엔화" in question:
-        return "JPY", True
-    return "KRW", True
+    found: list[Currency] = []
+    for currency, pattern in (
+        ("USD", r"\bUSD\b|달러"), ("CNY", r"\bCNY\b|위안"),
+        ("JPY", r"\bJPY\b|엔화"), ("KRW", r"\bKRW\b|원화"),
+    ):
+        if re.search(pattern, question, re.IGNORECASE):
+            found.append(currency)
+    return (found[0] if found else "KRW"), len(found) <= 1
 
 
 def _extract_fs_div(question: str) -> FsDiv | None:
@@ -403,31 +453,73 @@ def _extract_fs_div(question: str) -> FsDiv | None:
     return None
 
 
-def _extract_filters(question: str) -> list[Filter]:
-    """자연어 비교 표현을 공통 검색 필드와 Decimal 임계값으로 변환한다."""
+def _search_text(question: str) -> str:
+    """검색 표기의 폭과 해시를 통일하고 한글 임계값을 숫자로 바꾼다."""
+    def replace_number(match: re.Match[str]) -> str:
+        number = match["number"]
+        if number in _KOREAN_DIGITS:
+            return str(_KOREAN_DIGITS[number])
+        if not re.fullmatch(r"(?:[일이삼사오육칠팔구]?천)?(?:[일이삼사오육칠팔구]?백)?"
+                            r"(?:[일이삼사오육칠팔구]?십)?[일이삼사오육칠팔구]?", number):
+            return number
+        total = digit = 0
+        for char in number:
+            if char in _KOREAN_UNITS:
+                total += (digit or 1) * _KOREAN_UNITS[char]
+                digit = 0
+            else:
+                digit = _KOREAN_DIGITS[char]
+        return str(total + digit)
+
+    return _KOREAN_NUMBER_RE.sub(replace_number, unicodedata.normalize("NFKC", question).replace("#", " "))
+
+
+def _metric_key(alias: str) -> Key:
+    return _METRIC_KEY_BY_ALIAS["".join(alias.split()).casefold()]
+
+
+def _threshold(raw: str, unit: str | None, key: Key) -> Decimal:
+    """파싱된 금액과 비율에 맞는 단위만 받아 십진수로 변환한다."""
+    unit = "".join(unit.split()) if unit else None
+    unit_is_ratio = bool(unit and re.fullmatch(_RATIO_UNIT, unit))
+    if unit and unit_is_ratio != (key in METRIC_KEYS):
+        raise ValueError("검색 지표와 숫자의 단위가 다릅니다.")
+    value = Decimal("".join(raw.split()).replace("마이너스", "-"))
+    multiplier = {"억원": 8, "조원": 12}.get(unit, 0)
+    with localcontext() as ctx:
+        ctx.prec = len(value.as_tuple().digits) + 2
+        return value.scaleb(multiplier)
+
+
+def _extract_filters(question: str) -> tuple[list[Filter], bool]:
+    """모든 임계값을 읽었는지 함께 확인해 일부 조건만으로 검색되는 일을 막는다."""
     filters: list[Filter] = []
+    unread = list(question)
     for match in _FILTER_RE.finditer(question):
-        raw_key = "".join(match.group("key").split()).casefold()
-        key = _METRIC_KEY_BY_ALIAS.get(raw_key)
-        if key is None:
-            continue
+        key = _metric_key(match["key"])
+        unit = match["unit"] or match["upper_unit"]
         try:
-            dec = Decimal(match.group("num"))
-        except InvalidOperation:
-            continue
-        raw_op = match.group("op")
-        if raw_op is None:
-            # ‘39.7프로 기업’처럼 연산을 생략한 비율 질문은 해당 자릿수로 보이는 값을 찾는다.
-            if key in METRIC_KEYS and match.group("unit") in {"%", "프로", "퍼센트"}:
-                filters.extend(_rounded_ratio_filters(key, dec))
-            continue
-        op: Literal["gte", "lte", "eq", "gt", "lt"] = "gte"
-        for pat, mapped_op in _OP_PATTERNS:
-            if re.fullmatch(pat, raw_op, re.IGNORECASE):
-                op = mapped_op
-                break
-        filters.append({"key": key, "op": op, "value": format(dec, "f")})
-    return filters
+            value = _threshold(match["num"], unit, key)
+            if upper := match["upper"]:
+                high = _threshold(upper, match["upper_unit"] or unit, key)
+                if high < value:
+                    return [], True
+                filters.extend((
+                    {"key": key, "op": "gte", "value": format(value, "f")},
+                    {"key": key, "op": "lte", "value": format(high, "f")},
+                ))
+            elif op := match["op"]:
+                operator = next(mapped for pat, mapped in _OP_PATTERNS if re.fullmatch(pat, op))
+                filters.append({"key": key, "op": operator, "value": format(value, "f")})
+            elif unit and key in METRIC_KEYS:
+                filters.extend(_rounded_ratio_filters(key, value))
+            else:
+                return [], True
+        except (InvalidOperation, ValueError):
+            return [], True
+        unread[match.start():match.end()] = " " * (match.end() - match.start())
+    remaining = "".join(unread)
+    return filters, bool(_NUMERIC_CONDITION_RE.search(remaining) or _KOREAN_NUMBER_RE.search(remaining))
 
 
 def _rounded_ratio_filters(key: Key, target: Decimal) -> list[Filter]:
@@ -444,83 +536,92 @@ def _rounded_ratio_filters(key: Key, target: Decimal) -> list[Filter]:
     ]
 
 
-def _extract_trends(question: str) -> tuple[list[Trend], bool]:
+def _extract_trends(question: str) -> tuple[list[Trend], str | None]:
     """지표마다 다음 지표가 나오기 전까지의 문구에서 추세 방향을 찾는다."""
     matches = list(_METRIC_RE.finditer(question))
     directions: dict[Key, Literal["increasing", "decreasing"]] = {}
-    inc_kw = ("증가", "상승", "성장", "우상향")
-    dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄어")
+    inc_kw = ("증가", "상승", "성장", "우상향", "늘")
+    dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄")
 
     for idx, match in enumerate(matches):
-        key = _METRIC_KEY_BY_ALIAS["".join(match.group().split()).casefold()]
-        if key not in ("revenue", "operating_income"):
-            continue
+        key = _metric_key(match.group())
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(question)
         clause = question[match.end():end]
         has_inc = any(word in clause for word in inc_kw)
         has_dec = any(word in clause for word in dec_kw)
+        if key not in ("revenue", "operating_income"):
+            if (has_inc or has_dec) and re.search(r"연속|계속|꾸준히|[23]\s*(?:기|년|개년)\s*내내", clause):
+                return [], "연속 추세 검색은 매출액과 영업이익만 지원합니다."
+            continue
         if has_inc and has_dec:
-            return [], True
+            return [], "같은 항목에 대해 증가와 감소 조건이 상충합니다."
         if has_inc or has_dec:
             direction = "increasing" if has_inc else "decreasing"
             # 같은 지표를 다시 언급한 경우에도 상충 조건을 놓치지 않는다.
             if key in directions and directions[key] != direction:
-                return [], True
+                return [], "같은 항목에 대해 증가와 감소 조건이 상충합니다."
             directions[key] = direction
-    return [{"key": key, "direction": direction} for key, direction in directions.items()], False
+    return [{"key": key, "direction": direction} for key, direction in directions.items()], None
 
 
-def _extract_sort(question: str) -> Sort:
-    """정렬 항목과 방향을 읽는다. 기본값은 매출 내림차순이다."""
-    direction: Literal["asc", "desc"] = "desc"
-    if any(w in question for w in ("낮은 순", "하위", "작은 순", "오름차순", "적은 순")):
-        direction = "asc"
-    elif any(w in question for w in ("높은 순", "상위", "큰 순", "내림차순", "많은 순")):
-        direction = "desc"
-
+def _extract_sort(question: str, cue: re.Match[str] | None) -> Sort:
+    """정렬 표현 앞에 가장 가까운 지표를 골라 앞쪽 필터 지표와 구분한다."""
+    direction: Literal["asc", "desc"] = "asc" if cue and cue["asc"] else "desc"
     if "기업명" in question or "이름 순" in question:
         return {"key": "corp_name", "direction": direction}
-
-    # 지표명에 공백이 있는 질문도 필터와 같은 지표로 정렬한다.
-    lowered = "".join(question.split()).casefold()
-    for alias, key in _METRIC_ALIASES:
-        if alias.casefold() in lowered:
-            return {"key": key, "direction": direction}
-    return {"key": "revenue", "direction": direction}
+    if cue:
+        matches = list(_METRIC_RE.finditer(question, 0, cue.start()))
+        key = _metric_key(matches[-1].group()) if matches else "revenue"
+    else:
+        # 정렬을 따로 지정하지 않은 질문은 기존 지표 우선순위를 유지한다.
+        compact = "".join(question.split()).casefold()
+        key = next((key for alias, key in _METRIC_ALIASES if alias in compact), "revenue")
+    return {"key": key, "direction": direction}
 
 
 def _clean_company_token(raw: str) -> str:
-    """문장 끝의 조회 표현과 분석 주제를 기업명에서 분리한다."""
-    text = raw.strip(" ,./?!")
-    text = _DETAIL_ACTION_RE.sub("", text).strip()
-    # 기간을 문장 앞이나 기업명과 지표 사이에 지정할 수 있다.
-    text = re.sub(r"(?:^|\s)(?:전전기|전기|당기)(?=\s|$)", " ", text).strip()
-    if re.fullmatch(_COMPANY_SUBJECT, text, re.IGNORECASE):
+    """기간, 문장 끝 조회 표현과 분석 주제를 기업명에서 분리한다."""
+    text = _COMPANY_TOKEN_PERIOD_RE.sub(" ", raw).strip(" ,./?!")
+    action = _DETAIL_ACTION_RE.search(text)
+    if action:
+        text = re.sub(r"\s*좀$", "", text[:action.start()]).strip()
+    if re.fullmatch(_SUBJECT_TERM, text, re.IGNORECASE):
         return ""
-    text = _COMPANY_SUBJECT_RE.sub("", text)
-    return re.sub(r"(?:을|를|은|는|이|가|의|에|와|과)$", "", text).strip()
+    return _COMPANY_SUBJECT_RE.sub("", text).strip()
 
 
-def _split_compare_targets(question: str, repository: DataRepository) -> tuple[list[str], bool]:
-    """구분자가 없는 비교는 공백으로 나눈 항목이 모두 확인될 때만 허용한다."""
-    # 요청 뒤의 ‘차이점을 분석’은 버리고, 분석 여부는 원문으로 판단한다.
-    request = _COMPARE_REQUEST_RE.search(question)
+def _split_compare_targets(question: str, repository: DataRepository) -> tuple[list[str], bool, bool]:
+    """먼저 비교 주제를 분리해 지표 사이의 접속사를 기업 구분자로 읽지 않는다."""
+    request = _COMPARE_CUE_RE.search(question)
     if request is not None:
-        question = question[:request.start()].strip()
+        if request.start() == 0:
+            question = re.sub(r"^(?:\s*해)?(?:\s*(?:줘|주세요|봐))?\s*", "", question[request.end():])
+        else:
+            question = question[:request.start()].strip()
     subject = _COMPANY_SUBJECT_RE.search(question)
-    has_metric = subject is not None and subject["metric"] is not None
-    parts = _COMPANY_LIST_SEPARATOR_RE.split(question)
-    targets = [token for part in parts if (token := _clean_company_token(part))]
+    has_metric = bool(subject and _METRIC_RE.search(subject["subject"]))
+    if subject:
+        question = question[:subject.start()].strip()
+    is_compare = request is not None or bool(re.search(r"\s(?:vs|대비)\s", question, re.IGNORECASE))
+    if not is_compare:
+        return [], False, False
+    parts = _COMPARE_SEPARATOR_RE.split(question)
+    targets = []
+    for part in parts:
+        token = _clean_company_token(part)
+        # 정식명이 '기아'처럼 조사와 비슷한 글자로 끝나도 원래 이름을 우선한다.
+        if not token:
+            continue
+        if resolve_company_target(token, repository).status == "not_found":
+            split = [part for part in re.split(r"[와과]\s+", token) if part]
+            targets.extend(split)
+        else:
+            targets.append(token)
     if len(targets) == 1:
         tokens = targets[0].split()
-        # 공백이 포함된 정식 명칭을 먼저 확인한 뒤에만 기업 목록으로 읽는다.
-        if (
-            len(tokens) > 1
-            and resolve_company_target(targets[0], repository).status == "not_found"
-            and all(resolve_company_target(token, repository).status == "resolved" for token in tokens)
-        ):
+        if len(tokens) > 1 and all(resolve_company_target(token, repository).company for token in tokens):
             targets = tokens
-    return list(dict.fromkeys(targets)), has_metric
+    return list(dict.fromkeys(targets)), has_metric, True
 
 
 def _company_clarification(target: str, resolution: CompanyResolution, period: Period) -> QueryPlan:
@@ -532,7 +633,11 @@ def _company_clarification(target: str, resolution: CompanyResolution, period: P
         )
     matches = sorted(
         resolution.candidates,
-        key=lambda item: (not item.corp_name.casefold().startswith(target.casefold()), item.stock_code),
+        key=lambda item: (
+            item.corp_name.casefold() != target.casefold(),
+            not item.corp_name.casefold().startswith(target.casefold()),
+            item.stock_code,
+        ),
     )
     candidates = ", ".join(f"{item.corp_name}({item.stock_code})" for item in matches[:5])
     return _clarification(
@@ -575,7 +680,7 @@ class AgentRouter:
         if not isinstance(question, str) or not question.strip() or len(question) > 1000:
             return _clarification("질문을 1~1000자 이내로 입력해 주세요.")
 
-        q = question.strip()
+        q = unicodedata.normalize("NFKC", question.strip())
         for pat in _UNSUPPORTED_PATTERNS:
             if pat.search(q):
                 result = _unsupported(
@@ -620,19 +725,27 @@ class AgentRouter:
         일치하는 규칙이 없으면 None을 반환해 LLM 해석으로 넘길 수 있게 한다.
         """
         period = _extract_period(q)
+        if _RELATIVE_YEAR_RE.search(q):
+            return _clarification("회계연도를 당기·전기·전전기 중에서 지정해 주세요.", period=period)
+        q = _DETAIL_PERIOD_CUE_RE.sub(" ", q).strip()
+        q = _search_text(q).strip()
+        filters, unread_filter = _extract_filters(q)
+        if unread_filter:
+            return _clarification("해석하지 못한 수치 조건이 있습니다. 지표, 단위와 범위를 확인해 주세요.", period=period)
+        if not filters and any(w in q for w in ("두 조건 모두", "모두 적용", "둘 다")):
+            return _clarification("적용할 구체적인 재무 조건을 함께 입력해 주세요.", period=period)
 
-        if any(w in q for w in ("두 조건 모두", "모두 적용", "둘 다")):
-            filters = _extract_filters(q)
-            if not filters:
-                return _clarification("적용할 구체적인 재무 조건을 함께 입력해 주세요.", period=period)
-
-        trends, trend_conflict = _extract_trends(q)
-        if trend_conflict:
-            return _clarification("같은 항목에 대해 증가와 감소 조건이 상충합니다.", period=period)
+        trends, trend_error = _extract_trends(q)
+        if trend_error:
+            return _clarification(trend_error, period=period)
+        if (filters or trends) and re.search(r"또는|혹은|이거나", q):
+            return _clarification("동시에 적용할 검색 조건을 지정해 주세요.", period=period)
 
         # 1) COMPARE
-        if _COMPARE_KW_RE.search(q):
-            targets, has_metric = _split_compare_targets(q, self._repository)
+        targets, has_metric, is_compare = _split_compare_targets(q, self._repository)
+        if is_compare:
+            if filters or trends:
+                return _clarification("비교 대상 기업과 검색 조건을 각각 지정해 주세요.", period=period)
             if not targets and context.get("corp_codes") and any(
                 w in q for w in ("이 기업", "해당 기업", "방금 기업")
             ):
@@ -660,32 +773,36 @@ class AgentRouter:
             )
 
         # 기업명과 지표가 명시된 요청은 ‘조회해 줘’ 때문에 일반 검색으로 분류되기 전에 확인한다.
-        filters = _extract_filters(q)
         metric_lookup = _METRIC_LOOKUP_RE.fullmatch(q)
         if metric_lookup is not None and not (filters or trends):
-            return self._plan_metric_lookup(metric_lookup["company"], period)
+            return self._plan_metric_lookup(_clean_company_token(metric_lookup["company"]), period)
 
         # 2) SEARCH
         currency, curr_ok = _extract_currency(q)
         if not curr_ok:
-            return _clarification("지원하는 통화는 KRW, USD, CNY, JPY입니다.", period=period)
+            return _clarification("검색 통화를 KRW, USD, CNY, JPY 중 하나로 선택해 주세요.", period=period)
         fs_div = _extract_fs_div(q)
-        has_sort_kw = any(
-            w in q
-            for w in ("높은 순", "낮은 순", "상위", "하위", "큰 순", "작은 순", "내림차순", "오름차순")
-        )
+        sort_cue = _SORT_CUE_RE.search(q)
         is_search = bool(
             filters
             or trends
             or fs_div is not None
             or currency != "KRW"
-            or has_sort_kw
+            or sort_cue
             or _SEARCH_KW_RE.search(q)
         )
         if is_search:
-            sort = _extract_sort(q)
+            # '찾아줘'나 '목록'만 있으면 조건 없는 전수 검색으로 넘어가지 않는다.
+            if not (filters or trends or fs_div or currency != "KRW" or sort_cue or re.search(r"원화|\\bKRW\\b|전체\\s*기업", q, re.IGNORECASE)):
+                return _clarification("검색할 지표, 조건 또는 정렬 기준을 지정해 주세요.", period=period)
+            sort = _extract_sort(q, sort_cue)
+            # 환산 없이 조회할 때 금액 조건과 결과의 통화 단위는 같아야 한다.
+            if currency != "KRW" and re.search(r"\d\s*(?:억\s*|조\s*)?원", q):
+                return _clarification("금액 조건의 단위와 조회 통화를 일치시켜 주세요.", period=period)
+            if re.search(r"(?:상위|하위|\btop)\s*\d+[.,]\d+", q, re.IGNORECASE):
+                return _clarification("순위 건수는 정수로 입력해 주세요.", period=period)
             rank_count = _RANK_COUNT_RE.search(q)
-            page_size = int(rank_count[1]) if rank_count else 20
+            page_size = int(rank_count[1] or rank_count[2]) if rank_count else 20
             # 공통 검색 스키마의 최대 페이지 크기를 적용한다.
             if not 1 <= page_size <= 100:
                 return _clarification("순위 조회는 1~100개로 지정해 주세요.", period=period)
@@ -728,7 +845,7 @@ class AgentRouter:
             else:
                 return _clarification("대상 기업명 또는 종목코드를 입력해 주세요.", period=period)
 
-            intent: Intent = "DETAIL" if has_detail or not has_analysis else "ANALYZE"
+            intent: Intent = "ANALYZE" if has_analysis else "DETAIL"
             return QueryPlan(
                 state="READY",
                 intent=intent,
