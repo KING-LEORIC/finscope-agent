@@ -27,6 +27,7 @@ from app.core.internal_models import (
     SearchRequest,
     Sort,
     Trend,
+    TrendDirection,
 )
 from app.core.protocols import DataRepository, LLMClient
 from app.core.semantic_rules import METRIC_KEYS
@@ -269,6 +270,25 @@ _COMPANY_TOKEN_PERIOD_RE = re.compile(
 )
 _TREND_WINDOW_RE = re.compile(
     r"(?<![0-9.,])(?P<count>[0-9]+(?:[.,][0-9]+)?)\s*(?:개\s*기수|개\s*기간|기)\s*(?=연속|동안|내내)"
+)
+_COUNTED_TREND_WINDOW_RE = re.compile(
+    r"(?:최근|지난)\s*(?P<count>[0-9]+)\s*(?:개년|년|기)"
+)
+# 공백을 제거해도 '감소한 회사'의 '한 회'는 횟수로 읽지 않는다.
+_TREND_COUNT = r"(?:(?:적어도|최소|단|정확히|딱)?(?:한|두|세|[0-9]+)(?:번|차례|회(?!사))(?:이라도|라도|이상|이하|만|도)?)"
+_TRAILING_TREND_COUNT_RE = re.compile(rf"{_TREND_COUNT}$")
+_TREND_COUNT_RE = re.compile(_TREND_COUNT)
+_AT_LEAST_ONCE_RE = re.compile(
+    r"(?:(?:한|1)(?:번|차례|회)(?:이라도|라도|이상)|(?:적어도|최소)(?:한|1)(?:번|차례|회))"
+)
+_NEVER_COUNT_RE = re.compile(r"(?:단)?(?:한|1)(?:번|차례|회)도")
+_DECLINE = r"(?:감소|하락|축소|떨어지|줄(?:어들)?)"
+_NO_DECLINE_RE = re.compile(
+    rf"{_DECLINE}(?:(?:하|되)?지않|(?:한|했던)?적(?:이|은)?(?:단?(?:한|1)(?:번|차례|회)도)?없"
+    r"|(?:가|이)?(?:단?(?:한|1)(?:번|차례|회)도)?없)"
+)
+_DECLINE_OCCURRED_RE = re.compile(
+    rf"{_DECLINE}(?:(?:한|했던)적(?:이|은)?있|(?:가|이)?있었)"
 )
 _CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
 _LABELED_CODE_RE = re.compile(
@@ -593,9 +613,9 @@ def _rounded_ratio_filters(key: Key, target: Decimal) -> list[Filter]:
 
 
 def _extract_trends(question: str) -> tuple[list[Trend], str | None]:
-    """지표마다 다음 지표가 나오기 전까지의 문구에서 추세 방향을 찾는다."""
+    """지표별로 연속 추세와 관측된 감소 횟수 조건을 구분한다."""
     matches = list(_METRIC_RE.finditer(question))
-    directions: dict[Key, Literal["increasing", "decreasing"]] = {}
+    directions: dict[Literal["revenue", "operating_income"], TrendDirection] = {}
     inc_kw = ("증가", "상승", "성장", "우상향", "늘", "오른", "올랐", "커지")
     dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄")
 
@@ -603,20 +623,50 @@ def _extract_trends(question: str) -> tuple[list[Trend], str | None]:
         key = _metric_key(match.group())
         end = matches[idx + 1].start() if idx + 1 < len(matches) else len(question)
         clause = question[match.end():end]
+        compact_clause = re.sub(r"\s+", "", clause)
+        prefix = _TRAILING_TREND_COUNT_RE.search(re.sub(r"\s+", "", question[:match.start()]))
+        if idx + 1 < len(matches):
+            # 다음 지표 바로 앞의 횟수는 다음 지표에만 적용한다.
+            compact_clause = _TRAILING_TREND_COUNT_RE.sub("", compact_clause)
+        counted = (prefix.group() if prefix else "") + compact_clause
         has_inc = any(word in clause for word in inc_kw)
         has_dec = any(word in clause for word in dec_kw)
+        any_decrease = bool(_AT_LEAST_ONCE_RE.search(counted) or _DECLINE_OCCURRED_RE.search(counted))
+        no_decrease = bool(_NO_DECLINE_RE.search(counted))
+        counts = _TREND_COUNT_RE.findall(counted)
         if key not in ("revenue", "operating_income"):
-            if (has_inc or has_dec) and re.search(r"연속|계속|꾸준히|[23]\s*(?:기|년|개년)\s*내내", clause):
-                return [], "연속 추세 검색은 매출액과 영업이익만 지원합니다."
+            if (has_inc or has_dec) and (
+                any_decrease or no_decrease or counts
+                or re.search(r"연속|계속|꾸준히|[23]\s*(?:기|년|개년)\s*내내", clause)
+            ):
+                return [], "추세 검색은 매출액과 영업이익만 지원합니다."
             continue
-        if has_inc and has_dec:
+        if not (has_inc or has_dec):
+            continue
+        if (has_inc and has_dec) or (any_decrease and no_decrease):
             return [], "같은 항목에 대해 증가와 감소 조건이 상충합니다."
-        if has_inc or has_dec:
+        direction: TrendDirection
+        if has_dec and (any_decrease or no_decrease):
+            if any(
+                count.startswith(("정확히", "딱"))
+                or not (
+                    _AT_LEAST_ONCE_RE.search(count)
+                    or (no_decrease and _NEVER_COUNT_RE.fullmatch(count))
+                )
+                for count in counts
+            ):
+                return [], "감소 횟수는 한 번 이상 또는 감소 없음으로 지정해 주세요."
+            if re.search(r"연속|계속|꾸준히", compact_clause):
+                return [], "연속 추세와 감소 횟수 중 한 조건을 지정해 주세요."
+            direction = "no_decrease" if no_decrease else "any_decrease"
+        elif counts or re.search(r"(?:증가|감소|하락|상승)(?:하|되)?지않", compact_clause):
+            return [], "추세 조건을 연속 증가·감소, 한 번 이상 감소 또는 감소 없음으로 지정해 주세요."
+        else:
             direction = "increasing" if has_inc else "decreasing"
-            # 같은 지표를 다시 언급한 경우에도 상충 조건을 놓치지 않는다.
-            if key in directions and directions[key] != direction:
-                return [], "같은 항목에 대해 증가와 감소 조건이 상충합니다."
-            directions[key] = direction
+        # 같은 지표를 다시 언급한 경우에도 상충 조건을 놓치지 않는다.
+        if key in directions and directions[key] != direction:
+            return [], "같은 항목에 대해 서로 다른 추세 조건을 적용할 수 없습니다."
+        directions[key] = direction
     return [{"key": key, "direction": direction} for key, direction in directions.items()], None
 
 
@@ -860,6 +910,10 @@ class AgentRouter:
         trends, trend_error = _extract_trends(q)
         if trend_error:
             return _clarification(trend_error, period=period)
+        if any(t["direction"] in ("any_decrease", "no_decrease") for t in trends) and any(
+            int(match["count"]) != 3 for match in _COUNTED_TREND_WINDOW_RE.finditer(q)
+        ):
+            return _clarification("감소 횟수는 전전기부터 당기까지 3기 기준으로 조회합니다.", period=period)
         if trends and (window := _PERIOD_RANGE_RE.search(q)) and window.groups() != ("전전기", "당기"):
             return _clarification("연속 추세는 전전기부터 당기까지 3기 기준으로 조회합니다.", period=period)
         if (filters or trends) and re.search(r"또는|혹은|이거나", q):
