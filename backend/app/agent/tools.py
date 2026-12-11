@@ -264,7 +264,9 @@ class ToolExecutor:
                 message="검색 조건 형식이 올바르지 않습니다.",
             )
 
-        search_res = ctx.dispatch("search", lambda: self._finance.screen(req))
+        search_res = ctx.dispatch(
+            "search", lambda: self._finance.screen(req, rank_only=plan.rank_only)
+        )
         analysis_res: AnalysisResult | None = None
         extra_warnings: tuple[str, ...] = ()
         status: ToolOutcomeStatus = "OK"
