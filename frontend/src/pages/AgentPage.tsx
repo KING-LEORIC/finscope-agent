@@ -73,7 +73,8 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [activeSessionId, setLocalActiveSessionId] = useState<string | null>(() => {
     if (pendingQuestion || locState?.newChat) return null;
     if (locState?.selectSessionId) return locState.selectSessionId;
-    return getActiveSessionId() ?? loadSessions()[0]?.id ?? null;
+    // 활성 ID가 없으면 새 대화 상태다. 최근 방은 기록에서 직접 다시 선택할 수 있다.
+    return getActiveSessionId();
   });
   const [historyOpen, setHistoryOpen] = useState(true);
   const [question, setQuestion] = useState('');
@@ -100,10 +101,18 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
     });
   }, []);
 
+  const activateSession = useCallback((sessionId: string | null) => {
+    // 방을 바꾸면 이전 방의 지연 응답이 현재 화면과 문맥을 덮어쓰지 않게 요청을 취소한다.
+    pendingRequestRef.current = null;
+    agentApi.reset();
+    setActiveSessionId(sessionId);
+    setLocalActiveSessionId(sessionId);
+  }, [agentApi.reset]);
+
   const submitQuestion = useCallback(
     (rawQuestion: string, options?: { forceNew?: boolean }) => {
       const trimmed = rawQuestion.trim();
-      if (!trimmed || agentApi.state.kind === 'loading') return;
+      if (!trimmed || (!options?.forceNew && agentApi.state.kind === 'loading')) return;
 
       const useNew = options?.forceNew || !activeSessionId;
       const reqContext: Context = useNew
@@ -124,16 +133,14 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   // 시안 E 사이드바의 '새 채팅'·세션 선택 또는 탐색 화면 질문 전달 처리
   useEffect(() => {
     if (locState?.newChat) {
-      setActiveSessionId(null);
-      setLocalActiveSessionId(null);
+      activateSession(null);
       setQuestion('');
       navigate(location.pathname, { replace: true, state: null });
       return;
     }
 
     if (locState?.selectSessionId) {
-      setActiveSessionId(locState.selectSessionId);
-      setLocalActiveSessionId(locState.selectSessionId);
+      activateSession(locState.selectSessionId);
       navigate(location.pathname, { replace: true, state: null });
       return;
     }
@@ -148,6 +155,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
       return () => window.clearTimeout(timer);
     }
   }, [
+    activateSession,
     locState?.newChat,
     locState?.selectSessionId,
     location.key,
@@ -186,14 +194,12 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   }, [agentApi.state]);
 
   const handleStartNewChat = () => {
-    setActiveSessionId(null);
-    setLocalActiveSessionId(null);
+    activateSession(null);
     setQuestion('');
   };
 
   const handleSelectSession = (sessionId: string) => {
-    setActiveSessionId(sessionId);
-    setLocalActiveSessionId(sessionId);
+    if (sessionId !== activeSessionId) activateSession(sessionId);
   };
 
   const handleDeleteSession = (e: React.MouseEvent, sessionId: string) => {
