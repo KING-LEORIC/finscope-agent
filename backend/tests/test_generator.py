@@ -234,19 +234,60 @@ def test_detail_summary_formats_won_without_rounding(
     )
 
 
-@pytest.mark.parametrize("append_cause", [False, True])
-def test_detail_summary_accepts_prioritization_and_rejects_unverified_cause(
-    detail_change_facts, append_cause
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        None,
+        "reverse_directions",
+        "wrong_relationship",
+        "unknown_fact",
+        "other_company",
+        "other_period",
+        "unverified_cause",
+        "duplicate_claim",
+        "empty_claims",
+    ],
+)
+def test_detail_summary_validates_relationship_before_rendering(
+    detail_change_facts, mutation
 ):
-    """모델이 고른 관계는 앞에 두되 같은 문장에 근거 없는 원인이 붙으면 거부한다."""
+    """정상 해석에 두 기간 근거를 붙이고 변조된 해석은 기존 응답으로 대체한다."""
     llm = Mock(spec=LLMClient)
 
     def complete(messages, _schema, _deadline):
-        fact = _find_fact(messages, "operating_income")
-        payload = _response(fact)
-        if append_cause:
-            payload["sections"][0]["text"] += " 원자재 가격이 상승했기 때문입니다."
-        return payload
+        facts = json.loads(messages[1]["content"])["facts"]
+        fact = next(fact for fact in facts if fact["title"] == "이익과 현금흐름")
+        first, second = fact["metrics"]
+        assert (fact["corp_code"], first["previous_period"], fact["period"]) == (
+            "00000001",
+            "previous",
+            "current",
+        )
+        assert (first["key"], first["delta"]) == ("operating_income", "4.814")
+        assert (second["key"], second["delta"]) == ("operating_cash_flow", "-3")
+        claim = {
+            "fact_id": fact["fact_id"],
+            "first_direction": "increase",
+            "second_direction": "decrease",
+            "relationship": "opposite_direction",
+        }
+        changes = {
+            "reverse_directions": {
+                "first_direction": "decrease",
+                "second_direction": "increase",
+            },
+            "wrong_relationship": {"relationship": "same_direction"},
+            "unknown_fact": {"fact_id": "F999"},
+            "other_company": {"corp_code": "00000002"},
+            "other_period": {"period": "two_back"},
+            "unverified_cause": {"text": "원자재 가격이 상승했기 때문입니다."},
+        }
+        claim.update(changes.get(mutation, {}))
+        if mutation == "empty_claims":
+            return {"claims": []}
+        if mutation == "duplicate_claim":
+            return {"claims": [claim, dict(claim)]}
+        return {"claims": [claim]}
 
     llm.complete_json.side_effect = complete
     report = DefaultReportGenerator(llm).generate(
@@ -254,18 +295,62 @@ def test_detail_summary_accepts_prioritization_and_rejects_unverified_cause(
     )
     assert len(report.sections) == 3
     assert all("원자재" not in section.text for section in report.sections)
-    if append_cause:
+    if mutation is not None:
         assert report.mode == "fallback"
-        assert report.sections[0].title == "성장과 수익성"
+        assert "LLM_FALLBACK" in report.warnings
+        fallback = DefaultReportGenerator(None).generate(
+            detail_change_facts, "재무 상태를 요약해줘", "current", monotonic() + 10
+        )
+        assert report == fallback
     else:
         assert report.mode == "llm"
         assert report.sections[0].title == "이익과 현금흐름"
+        assert (
+            "영업이익은 증가했고 영업활동현금흐름은 감소했습니다" in report.sections[0].text
+        )
+        assert "영업 현금 창출의 변화 방향이 서로 달랐습니다" in report.sections[0].text
         assert set(report.sections[0].evidence_ids) == {
             "operating_income-previous",
             "operating_income-current",
             "operating_cash_flow-previous",
             "operating_cash_flow-current",
         }
+
+
+def test_detail_summary_excludes_pairs_with_different_fiscal_periods(detail_change_facts):
+    """각 지표는 연속 두 기간이어도 지표끼리 기수가 다르면 묶지 않는다."""
+    detail = detail_change_facts.companies[0]
+    labels = {"previous": "제 60 기", "current": "제 61 기"}
+    accounts = tuple(
+        replace(point, period_label=labels[point.period])
+        if point.key == "operating_cash_flow" and point.period in labels
+        else point
+        for point in detail.accounts
+    )
+    llm = Mock(spec=LLMClient)
+
+    def complete(messages, _schema, _deadline):
+        facts = json.loads(messages[1]["content"])["facts"]
+        assert all(fact["title"] != "이익과 현금흐름" for fact in facts)
+        growth = next(fact for fact in facts if fact["title"] == "성장과 수익성")
+        return {
+            "claims": [
+                {
+                    "fact_id": growth["fact_id"],
+                    "first_direction": "increase",
+                    "second_direction": "increase",
+                    "relationship": "same_direction",
+                }
+            ]
+        }
+
+    llm.complete_json.side_effect = complete
+    report = DefaultReportGenerator(llm).generate(
+        AnalysisFacts((replace(detail, accounts=accounts),)), "", "current", monotonic() + 10
+    )
+    assert report.mode == "llm"
+    cash = next(section for section in report.sections if section.title == "이익과 현금흐름")
+    assert "기수 기준이 달라" in cash.text
 
 
 @pytest.mark.parametrize(
@@ -475,9 +560,23 @@ def test_generate_skips_expired_request_and_discards_late_response(
 ):
     """만료 전에만 모델을 호출하고 기한 뒤 도착한 정상 응답도 대체한다."""
     llm = Mock(spec=LLMClient)
-    llm.complete_json.side_effect = lambda messages, _schema, _deadline: _response(
-        _find_fact(messages, "revenue")
-    )
+    def complete(messages, _schema, _deadline):
+        """새 형식의 응답을 반환해도 요청 기한을 넘으면 버리는지 확인한다."""
+        sources = json.loads(messages[1]["content"])["facts"]
+        fact = next(source for source in sources if source["title"] == "성장과 수익성")
+        first, second = (metric["direction"] for metric in fact["metrics"])
+        return {
+            "claims": [
+                {
+                    "fact_id": fact["fact_id"],
+                    "first_direction": first,
+                    "second_direction": second,
+                    "relationship": "same_direction",
+                }
+            ]
+        }
+
+    llm.complete_json.side_effect = complete
     generator = DefaultReportGenerator(llm)
     expired = generator.generate(report_facts, "", "current", monotonic() - 1)
 
