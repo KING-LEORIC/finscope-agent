@@ -219,6 +219,106 @@ def test_metric_question_suggests_candidates_for_ambiguous_company(router_repo, 
     assert not result.corp_codes
 
 
+@pytest.fixture
+def resolution_repo() -> FakeRepository:
+    # 현대차 검색에서 현대차증권만 부분 일치하는 실제 데이터 구성을 재현한다.
+    details = [
+        _make_detail("00164742", "005380", "현대자동차"),
+        _make_detail("00158064", "001500", "현대차증권"),
+        _make_detail("00126380", "005930", "삼성전자"),
+        _make_detail("00164779", "000660", "SK하이닉스"),
+        _make_detail("00356361", "051910", "LG화학"),
+        _make_detail("00266961", "035420", "NAVER"),
+    ]
+    return FakeRepository(details, _build_evidence_map(details))
+
+
+@pytest.mark.parametrize(
+    ("question", "intent", "stocks", "analysis"),
+    [
+        ("현대차 재무 지표 알려줘", "DETAIL", ("005380",), True),
+        ("현대차증권 재무 지표 알려줘", "DETAIL", ("001500",), True),
+        ("삼성전자, SK하이닉스, 현대차 비교", "COMPARE", ("005930", "000660", "005380"), False),
+        ("삼성전자 영업 활동 현금흐름 알려줘", "DETAIL", ("005930",), True),
+        ("삼성전자 재무 상태 분석해줘", "ANALYZE", ("005930",), True),
+        ("삼성전자 영업이익률 해석해줘", "ANALYZE", ("005930",), True),
+        ("삼성전자 최근 실적 설명해줘", "ANALYZE", ("005930",), True),
+        ("삼성전자 VS SK하이닉스", "COMPARE", ("005930", "000660"), False),
+        ("삼성전자 대비 SK하이닉스 수익성", "COMPARE", ("005930", "000660"), False),
+        ("삼성전자와 현대차의 부채비율을 비교해줘", "COMPARE", ("005930", "005380"), True),
+        ("삼성전자와 SK하이닉스 ROE만 비교해줘", "COMPARE", ("005930", "000660"), True),
+        (
+            "삼성전자 SK하이닉스 현대차 LG화학 네이버 비교",
+            "COMPARE",
+            ("005930", "000660", "005380", "051910", "035420"),
+            False,
+        ),
+    ],
+)
+def test_rule_plan_preserves_expected_company_and_intent(
+    resolution_repo, empty_ctx, question, intent, stocks, analysis
+):
+    """상태와 함께 최종 기업 코드, 순서, 보고서 요청 여부를 확인한다."""
+    result = plan(question, empty_ctx, _deadline(), repository=resolution_repo)
+
+    assert (result.state, result.intent, result.needs_analysis) == ("READY", intent, analysis)
+    assert tuple(resolution_repo.get_company(code).stock_code for code in result.corp_codes) == stocks
+
+
+@pytest.mark.parametrize("question", ["차증권 지표 알려줘", "삼성전자와 차증권 비교"])
+def test_single_partial_company_candidate_requires_confirmation(resolution_repo, empty_ctx, question):
+    """부분 일치가 하나여도 해당 기업으로 확정하지 않고 후보를 보여준다."""
+    result = plan(question, empty_ctx, _deadline(), repository=resolution_repo)
+
+    assert result.state == "NEED_CLARIFICATION"
+    assert result.corp_codes == ()
+    assert "현대차증권(001500)" in result.message
+
+
+def test_missing_alias_target_does_not_select_the_partial_match(resolution_repo, empty_ctx):
+    """별칭 대상이 데이터에서 빠지면 비슷한 다른 기업에서 수치를 조회하지 않는다."""
+    securities = resolution_repo.get_company("00158064")
+    detail = _make_detail(securities.corp_code, securities.stock_code, securities.corp_name)
+    repo = FakeRepository([detail], _build_evidence_map([detail]))
+    result = plan("현대차 지표 알려줘", empty_ctx, _deadline(), repository=repo)
+
+    assert result.state == "NEED_CLARIFICATION"
+    assert result.corp_codes == ()
+
+
+def test_search_binds_direction_to_each_metric(router_repo, empty_ctx):
+    """서로 다른 지표의 방향 두 개를 하나의 충돌 조건으로 처리하지 않는다."""
+    result = plan("매출은 증가했는데 영업이익은 감소한 기업 찾아줘", empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "READY"
+    assert result.search_request is not None
+    assert result.search_request["trends"] == [
+        {"key": "revenue", "direction": "increasing"},
+        {"key": "operating_income", "direction": "decreasing"},
+    ]
+
+
+def test_search_parses_strict_threshold_and_requested_top_count(router_repo, empty_ctx):
+    """'넘는'의 경계는 제외하고 사용자가 입력한 순위 건수를 적용한다."""
+    question = "영업이익률이 15퍼센트 넘는 기업 중 높은 순으로 상위 10개"
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "READY"
+    assert result.search_request is not None
+    assert result.search_request["filters"] == [{"key": "operating_margin", "op": "gt", "value": "15"}]
+    assert result.search_request["page_size"] == 10
+    assert result.search_request["sort"] == {"key": "operating_margin", "direction": "desc"}
+
+
+@pytest.mark.parametrize("count", [0, 101])
+def test_search_rejects_rank_count_outside_page_size(router_repo, empty_ctx, count):
+    """기존 검색 스키마가 받지 않는 건수는 허용 범위를 안내한다."""
+    result = plan(f"매출 상위 {count}개", empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "NEED_CLARIFICATION"
+    assert "1~100개" in result.message
+
+
 def test_colloquial_operating_income_decline_plans_three_period_search(router_repo, empty_ctx):
     """‘계속 떨어지는’ 표현을 영업이익 3기간 감소 조건으로 해석한다."""
     result = plan(
