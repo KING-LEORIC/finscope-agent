@@ -5,6 +5,8 @@ import logging
 from collections.abc import Callable
 from time import monotonic
 
+from pydantic import ValidationError
+
 from app.agent.router import AgentRouter, RetryBudget, validate_query_plan
 from app.agent.tools import (
     MAX_TOOL_CALLS,
@@ -12,6 +14,7 @@ from app.agent.tools import (
     ToolExecutionResult,
     ToolExecutor,
 )
+from app.core import schemas
 from app.core.errors import (
     CompanyNotFoundError,
     DataNotReadyError,
@@ -25,9 +28,11 @@ from app.core.internal_models import (
     AnalysisFacts,
     AnalysisResult,
     Context,
+    ContextSearch,
     Intent,
     Period,
     QueryPlan,
+    SearchRequest,
 )
 from app.core.protocols import (
     AgentPlanner,
@@ -41,6 +46,8 @@ logger = logging.getLogger("finscope.agent.service")
 
 AGENT_REQUEST_BUDGET_SECONDS: float = 45.0
 MAX_CONTEXT_CORP_CODES: int = 5
+VALID_PERIODS: tuple[Period, ...] = ("two_back", "previous", "current")
+VALID_INTENTS: tuple[Intent, ...] = ("SEARCH", "DETAIL", "COMPARE", "ANALYZE", "UNSUPPORTED")
 
 
 class _BudgetedReportGenerator:
@@ -174,6 +181,7 @@ class AgentService:
         return response
 
     def _sanitize_context(self, raw_ctx: Context | None) -> Context:
+        """입력 문맥의 기업코드·의도·기간·검색 조건을 검증하고 불완전한 항목은 안전 제거한다."""
         if not raw_ctx:
             return {"corp_codes": [], "last_intent": None}
         verified: list[str] = []
@@ -187,10 +195,28 @@ class AgentService:
             verified.append(code)
             if len(verified) >= MAX_CONTEXT_CORP_CODES:
                 break
-        return {
+
+        raw_intent = raw_ctx.get("last_intent")
+        last_intent: Intent | None = raw_intent if raw_intent in VALID_INTENTS else None
+        sanitized: Context = {
             "corp_codes": verified,
-            "last_intent": raw_ctx.get("last_intent"),
+            "last_intent": last_intent,
         }
+
+        raw_period = raw_ctx.get("last_period")
+        if raw_period in VALID_PERIODS:
+            sanitized["last_period"] = raw_period
+            raw_search = raw_ctx.get("last_search")
+            # dependentRequired: last_period가 유효할 때만 last_search를 검증해 보존한다.
+            if raw_search is not None:
+                try:
+                    validated = schemas.ContextSearch.model_validate(raw_search)
+                except ValidationError:
+                    pass
+                else:
+                    sanitized["last_search"] = validated.to_internal()
+
+        return sanitized
 
     def _call_planner(
         self,
@@ -221,7 +247,7 @@ class AgentService:
             intent = exec_res.intent
 
         message = _build_message(plan, exec_res)
-        next_ctx = _build_context(intent, exec_res, safe_ctx)
+        next_ctx = _build_context(plan, intent, exec_res, safe_ctx)
         suggestions = _build_suggestions(intent, exec_res)
 
         if exec_res.status in ("NEED_CLARIFICATION", "UNSUPPORTED"):
@@ -295,29 +321,75 @@ def _build_message(plan: QueryPlan, exec_res: ToolExecutionResult) -> str:
     return plan.message or "요청을 처리했습니다."
 
 
+def _copy_context_search(src: ContextSearch) -> ContextSearch:
+    """요청 간 mutable list/dict 공유로 인한 문맥 오염을 막기 위해 깊은 복사한다."""
+    return {
+        "query": src["query"],
+        "currency": src["currency"],
+        "fs_div": src["fs_div"],
+        "filters": [dict(f) for f in src["filters"]],  # type: ignore[misc]
+        "trends": [dict(t) for t in src["trends"]],  # type: ignore[misc]
+        "sort": dict(src["sort"]),  # type: ignore[typeddict-item]
+    }
+
+
+def _extract_context_search(applied: SearchRequest) -> ContextSearch:
+    """SearchResult.applied에서 기간·페이지 정보를 제외한 6개 검색 조건을 복사한다."""
+    return {
+        "query": applied["query"],
+        "currency": applied["currency"],
+        "fs_div": applied["fs_div"],
+        "filters": [dict(f) for f in applied["filters"]],  # type: ignore[misc]
+        "trends": [dict(t) for t in applied["trends"]],  # type: ignore[misc]
+        "sort": dict(applied["sort"]),  # type: ignore[typeddict-item]
+    }
+
+
 def _build_context(
+    plan: QueryPlan,
     intent: Intent,
     exec_res: ToolExecutionResult,
     safe_ctx: Context,
 ) -> Context:
+    """실행 결과 상태와 의도에 따라 다음 요청으로 넘길 v8.0 Context를 조립한다.
+
+    - NEED_CLARIFICATION/UNSUPPORTED: 직전 검증된 safe_ctx(last_period/last_search 포함) 유지.
+    - OK/PARTIAL + SEARCH: applied에서 last_period와 last_search(6필드)를 복사.
+    - OK/PARTIAL + DETAIL/COMPARE/ANALYZE: last_search 키를 반드시 생략하고 실제 기간만 기록.
+    """
     if exec_res.status in ("NEED_CLARIFICATION", "UNSUPPORTED"):
-        return {
+        preserved: Context = {
             "corp_codes": list(safe_ctx["corp_codes"])[:MAX_CONTEXT_CORP_CODES],
             "last_intent": safe_ctx["last_intent"],
         }
+        if "last_period" in safe_ctx:
+            preserved["last_period"] = safe_ctx["last_period"]
+        if "last_search" in safe_ctx:
+            preserved["last_search"] = _copy_context_search(safe_ctx["last_search"])
+        return preserved
 
-    if intent == "SEARCH":
-        if exec_res.analysis is not None:
-            return {
-                "corp_codes": list(exec_res.analysis.corp_codes)[:MAX_CONTEXT_CORP_CODES],
-                "last_intent": "SEARCH",
-            }
-        return {"corp_codes": [], "last_intent": "SEARCH"}
+    if intent == "SEARCH" and exec_res.search is not None:
+        applied = exec_res.search.applied
+        corp_codes = (
+            list(exec_res.analysis.corp_codes)[:MAX_CONTEXT_CORP_CODES]
+            if exec_res.analysis is not None
+            else []
+        )
+        return {
+            "corp_codes": corp_codes,
+            "last_intent": "SEARCH",
+            "last_period": applied["period"],
+            "last_search": _extract_context_search(applied),
+        }
 
+    # DETAIL/COMPARE/ANALYZE 전환 시에는 last_search 키를 의도적으로 생략해
+    # 이후 후속 질문이 이전 검색 조건을 잘못 이어받는 stale search를 차단한다.
     if intent == "DETAIL" and exec_res.detail is not None:
+        period = exec_res.analysis.period if exec_res.analysis is not None else plan.period
         return {
             "corp_codes": [exec_res.detail.company.corp_code],
             "last_intent": "DETAIL",
+            "last_period": period,
         }
 
     if intent == "COMPARE" and exec_res.comparison is not None:
@@ -326,15 +398,17 @@ def _build_context(
                 :MAX_CONTEXT_CORP_CODES
             ],
             "last_intent": "COMPARE",
+            "last_period": exec_res.comparison.period,
         }
 
     if intent == "ANALYZE" and exec_res.analysis is not None:
         return {
             "corp_codes": list(exec_res.analysis.corp_codes)[:MAX_CONTEXT_CORP_CODES],
             "last_intent": "ANALYZE",
+            "last_period": exec_res.analysis.period,
         }
 
-    return {"corp_codes": [], "last_intent": intent}
+    return {"corp_codes": [], "last_intent": intent, "last_period": plan.period}
 
 
 def _build_suggestions(intent: Intent, exec_res: ToolExecutionResult) -> tuple[str, ...]:
