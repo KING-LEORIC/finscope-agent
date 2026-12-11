@@ -216,12 +216,53 @@ export function saveDisplayScale(scale: DisplayScale): void {
  */
 export function formatDeltaValue(delta: string | null, unit: string, scale: DisplayScale = 'base'): string {
   if (delta === null) return 'N/A';
-  if (unit === '%p' || unit === '%') {
-    return `${delta} ${unit}`;
+  if (unit === 'pp' || unit === '%p') {
+    return `${delta}%p`;
   }
-  try {
-    return formatCurrencyAmount(delta, unit, scale);
-  } catch {
-    return `${delta} ${unit}`;
+  if (unit === '%') {
+    return `${delta}%`;
   }
+  if (unit === 'KRW' || unit === 'USD' || unit === 'CNY' || unit === 'JPY') {
+    try {
+      return formatCurrencyAmount(delta, unit, scale);
+    } catch {
+      return `${delta} ${unit}`;
+    }
+  }
+  return `${delta} ${unit}`;
+}
+
+/**
+ * 차트 Y축 라벨용: 긴 원문 숫자가 잘리지 않도록 선택 단위(또는 원문 시 자동 조/억 축약)와 천 단위 콤마 적용
+ */
+export function formatChartAxisTick(val: number, unit: string, scale: DisplayScale = 'base'): string {
+  if (!Number.isFinite(val)) return '';
+  if (unit === '%') return `${val}%`;
+  if (val === 0) return '0';
+
+  const effectiveScale: DisplayScale =
+    scale !== 'base'
+      ? scale
+      : Math.abs(val) >= 1e12
+        ? 'jo'
+        : Math.abs(val) >= 1e8
+          ? 'eok'
+          : Math.abs(val) >= 1e4
+            ? 'man'
+            : 'base';
+
+  const divisor =
+    effectiveScale === 'jo'
+      ? 1e12
+      : effectiveScale === 'eok'
+        ? 1e8
+        : effectiveScale === 'man'
+          ? 1e4
+          : 1;
+  const suffix = SCALE_LABELS[effectiveScale];
+  const scaled = val / divisor;
+  const formatted = Number.isInteger(scaled)
+    ? scaled.toLocaleString('ko-KR')
+    : scaled.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+  return `${formatted}${suffix}`;
 }
