@@ -12,7 +12,7 @@ import { FinanceTable } from '../components/FinanceTable';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { RequestState, type RequestViewKind } from '../components/RequestState';
 import type { DesignTheme } from '../components/Layout';
-import type { DisplayScale } from '../utils/formatters';
+import { type DisplayScale, SCALE_OPTIONS, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
 // 계약 타입 참조 목적
 import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
@@ -38,13 +38,6 @@ const QUICK_PROMPTS = [
   '영업이익률 10% 이상 기업 찾아줘',
   '부채비율이 100% 이하인 기업',
   '삼성전자 수익성 분석해줘',
-];
-
-const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
-  { id: 'base', label: '원문' },
-  { id: 'man', label: '만' },
-  { id: 'eok', label: '억' },
-  { id: 'jo', label: '조' },
 ];
 
 /**
@@ -123,13 +116,13 @@ function CopilotSidePanel({
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
   const theme: DesignTheme = outlet?.theme ?? 'a';
-  const isStudioTheme = theme === 'd' || theme === 'e';
+  const isStudioTheme = theme === 'e';
   const navigate = useNavigate();
 
   const [lastRequest, setLastRequest] = useState<SearchRequest>({});
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [agentInput, setAgentInput] = useState('');
-  const [displayScale, setDisplayScale] = useState<DisplayScale>('base');
+  const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
 
   const { state, lastData, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
@@ -196,7 +189,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
         <button
           key={opt.id}
           type="button"
-          onClick={() => setDisplayScale(opt.id)}
+          onClick={() => { setDisplayScale(opt.id); saveDisplayScale(opt.id); }}
           className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
             displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
           }`}
@@ -517,7 +510,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                     </div>
                     <span className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
                       <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      {isRefreshing ? '업데이트 중...' : 'LIVE DATASET'}
+                      {isRefreshing ? '조회 중...' : 'DART · KRX 검증 스냅샷'}
                     </span>
                   </div>
                 )}
@@ -579,6 +572,27 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           />
         )}
       </div>
+
+      {selectedCodes.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-center px-4">
+          <div className="fs-card pointer-events-auto flex flex-wrap items-center gap-3 px-4 py-2.5 shadow-xl">
+            <span className="text-sm font-semibold">
+              선택 기업 <span className="fs-accent-link">{selectedCodes.length}/5</span>
+            </span>
+            <span className="fs-muted hidden text-xs sm:inline">
+              {selectedCodes.length < 2
+                ? '비교하려면 1개 더 선택하세요'
+                : '바로 비교 화면으로 이동할 수 있습니다'}
+            </span>
+            <Link
+              to="/compare"
+              className="fs-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold shadow-xs"
+            >
+              선택 기업 비교하기 ({selectedCodes.length}/5) →
+            </Link>
+          </div>
+        </div>
+      )}
 
       <EvidenceModal
         title={evidenceTarget?.title ?? ''}
