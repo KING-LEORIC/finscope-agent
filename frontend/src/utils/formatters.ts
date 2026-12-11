@@ -155,3 +155,23 @@ export function formatPeriodLabel(period: Period, periodLabel?: string | null): 
 /**
  * 표·카드뿐 아니라 AI 자연어 문장 속 금액까지 Number() 파싱 없이 안전하게 콤마/단위 변환하는 포맷터
  */
+
+const HIDDEN_WARNING_CODES = new Set([
+  'UNIT_SCALE_UNVERIFIED',
+  'IS_CIS_DUPLICATE',
+  'PERIOD_BASIS_UNVERIFIED',
+]);
+
+/**
+ * 내부 데이터 품질 플래그(UNIT_SCALE_UNVERIFIED, IS_CIS_DUPLICATE 등)를 화면 노출 대상에서 제외
+ */
+export function filterVisibleWarnings(warnings: readonly string[] | undefined | null): string[] {
+  if (!warnings || warnings.length === 0) return [];
+  return warnings.filter((w) => {
+    const trimmed = w.trim();
+    if (!trimmed) return false;
+    if (HIDDEN_WARNING_CODES.has(trimmed)) return false;
+    if (/^[A-Z0-9_]{4,}$/.test(trimmed)) return false;
+    return true;
+  });
+}
