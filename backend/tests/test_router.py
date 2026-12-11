@@ -742,6 +742,34 @@ def test_explicit_rank_marks_search_plan(router_repo, empty_ctx, question, rank_
     assert (result.state, result.intent, result.rank_only) == ("READY", "SEARCH", rank_only)
 
 
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("최근 3년간 한번이라도 영업 이익 감소한 기업 목록", ["any_decrease"]),
+        ("최근 3년간 한번도 영업 이익 감소하지 않은 기업 목록", ["no_decrease"]),
+        ("최근 3년간 영업이익이 적어도 한 번 하락한 기업 목록", ["any_decrease"]),
+        ("최근 3기 동안 영업이익이 한 번 이상 감소한 회사 찾아줘", ["any_decrease"]),
+        ("최근 3년간 영업이익이 단 한 차례도 줄지 않은 기업 목록", ["no_decrease"]),
+        ("최근 3년간 영업이익이 감소한 적이 없는 기업 목록", ["no_decrease"]),
+        ("최근 3년간 매출은 연속 감소하고 한 번이라도 영업이익이 감소한 기업 목록", ["decreasing", "any_decrease"]),
+        ("최근 3년간 영업이익이 정확히 한 번 감소한 기업 목록", None),
+        ("최근 2년간 영업이익이 한번이라도 감소한 기업 목록", None),
+        ("최근 3년간 영업이익이 계속 감소하지 않은 기업 목록", None),
+        ("최근 3년간 영업이익률이 한번이라도 감소한 기업 목록", None),
+    ],
+)
+def test_router_preserves_decline_count_and_negation(router_repo, empty_ctx, question, expected):
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    if expected is None:
+        assert result.state == "NEED_CLARIFICATION"
+        assert result.search_request is None
+    else:
+        assert (result.state, result.intent) == ("READY", "SEARCH")
+        assert result.search_request is not None
+        assert [trend["direction"] for trend in result.search_request["trends"]] == expected
+
+
 def test_router_llm_fallback_resolves_name_and_retries_once(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
