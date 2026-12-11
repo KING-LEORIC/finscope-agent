@@ -195,6 +195,38 @@ def test_current_year_lookup_does_not_display_a_value_without_evidence(
     assert result.analysis is None
 
 
+@pytest.mark.parametrize(("phrase", "year", "period"), [
+    ("작년", 2025, "current"),
+    ("재작년", 2024, "previous"),
+    ("2024년", 2024, "previous"),
+    ("2023년", 2023, "two_back"),
+    ("2022년", 2022, None),
+    ("2026년", 2026, None),
+    ("2027년", 2027, None),
+])
+def test_requested_year_selects_the_matching_value_and_evidence(
+    agent_repo, agent_finance, monkeypatch, phrase, year, period
+):
+    monkeypatch.setattr("app.agent.router._current_calendar_year", lambda: 2026)
+    service = AgentService(agent_repo, agent_finance, FakeReportGenerator())
+
+    result = service.run({"question": f"테스트기업1 {phrase} 매출액 얼마야?"})
+
+    assert result.intent == "DETAIL"
+    assert f"{year}년" in result.message
+    if period is None:
+        assert (result.status, result.analysis) == ("PARTIAL", None)
+        assert "결산 자료를 확인할 수 없습니다" in result.message
+        assert "조회 가능한 최신" not in result.message
+        assert "원입니다" not in result.message
+        return
+    assert result.status == "OK"
+    assert result.analysis is not None
+    assert result.analysis.period == period
+    assert result.analysis.sections[0].evidence_ids == (f"ev-00000001-revenue-{period}",)
+    assert {"current": "1,200원", "previous": "1,100원", "two_back": "1,000원"}[period] in result.message
+
+
 def test_agent_rejects_unsupported_without_calling_tools(
     agent_repo: FakeRepository,
     agent_finance: FakeFinanceService,
