@@ -1,4 +1,4 @@
-// 비교 대상 변경 시 이전 결과 폐기, 기간 전환 및 근거 모달 상태 관리 목적
+// 비교 대상 변경 시 이전 결과 폐기, 기간·지표 탭 전환 및 근거 모달 상태 관리 목적
 import { useEffect, useState } from 'react';
 // 탐색 화면 이동 링크 제공 목적
 import { Link } from 'react-router-dom';
@@ -12,13 +12,13 @@ import { RequestState } from '../components/RequestState';
 import { TrendChart } from '../components/TrendChart';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
-// 정밀 문자열 포맷터 참조 목적
-import { formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
+// 정밀 문자열 포맷터 및 내부 경고 필터 참조 목적
+import { filterVisibleWarnings, formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
 // 계약 타입 참조 목적
 import type { AnalysisResult, CompareResult, Key, Period } from '../api/types';
 
 /**
- * 2~5개 기업을 동일 기준(통화/FS/연도/보고서)으로 비교하고 첫 기업 대비 차이(differences)와 AI 분석을 제공하는 페이지
+ * 2~5개 기업을 동일 기준(통화/FS/연도/보고서)으로 비교하고 좌측 요약·추이 레이어와 우측 AI 분석 레이어를 분리해 제공하는 페이지
  */
 
 type ComparePageProps = {
@@ -41,13 +41,22 @@ const COMPARE_ROWS: Array<{ key: Key; label: string }> = [
   { key: 'roe', label: 'ROE' },
 ];
 
+const CHART_TABS: Array<{ key: Key; label: string; isRatio: boolean }> = [
+  { key: 'revenue', label: '매출액', isRatio: false },
+  { key: 'operating_income', label: '영업이익', isRatio: false },
+  { key: 'operating_margin', label: '영업이익률', isRatio: true },
+  { key: 'roe', label: 'ROE', isRatio: true },
+  { key: 'debt_ratio', label: '부채비율', isRatio: true },
+];
+
 const PERIODS: Period[] = ['two_back', 'previous', 'current'];
 
 /**
- * 2~5개 기업 비교표, 첫 기업 기준 차이, 금액/% 분리 차트 및 AI 비교 분석 렌더링
+ * 좌측(비교 요약 표 + 주요 지표 추이 2분할 차트) / 우측(AI 비교 분석 패널) 레이어 구성
  */
 export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps) {
   const [period, setPeriod] = useState<Period>('current');
+  const [activeChartKey, setActiveChartKey] = useState<Key>('revenue');
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
 
   const compareApi = useApi<[string[], Period], CompareResult>((codes, p, signal) =>
@@ -73,28 +82,28 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
     <section className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">기업 비교</h1>
-          <p className="mt-1 text-sm text-slate-600">
-            첫 번째 선택 기업을 기준으로 나머지 기업과의 수치 차이(비율은 %p)를 비교합니다.
+          <h1 className="text-2xl font-bold">기업 비교</h1>
+          <p className="fs-muted mt-1 text-sm">
+            선택한 기업의 재무성과와 안정성을 한눈에 비교하고, AI 분석으로 인사이트를 확인하세요.
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-1">
+          <div className="fs-card flex items-center gap-1 p-1">
             {PERIODS.map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPeriod(p)}
-                className={`rounded px-3 py-1 text-xs font-medium ${
-                  period === p ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
+                className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
+                  period === p ? 'fs-btn-primary' : 'fs-muted hover:opacity-80'
                 }`}
               >
                 {formatPeriodLabel(p)}
               </button>
             ))}
           </div>
-          <Link to="/" className="text-sm font-medium text-blue-600 hover:underline">
+          <Link to="/" className="fs-accent-link text-sm font-medium hover:underline">
             ← 탐색
           </Link>
         </div>
@@ -118,135 +127,239 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
         >
           {compareApi.state.kind === 'success' && (() => {
             const cmp = compareApi.state.data;
-            const revenueItems = cmp.companies
-              .map((d) => {
-                const s = d.series.find((x) => x.key === 'revenue');
-                return s ? { name: d.company.corp_name, series: s } : null;
-              })
-              .filter((x): x is NonNullable<typeof x> => x !== null);
+            const visibleWarnings = filterVisibleWarnings(cmp.warnings);
+            const primaryTab = CHART_TABS.find((t) => t.key === activeChartKey) ?? CHART_TABS[0];
+            const secondaryTab =
+              primaryTab.key === 'operating_income'
+                ? CHART_TABS.find((t) => t.key === 'operating_margin')!
+                : CHART_TABS.find((t) => t.key === 'operating_income')!;
 
-            const opMarginItems = cmp.companies
-              .map((d) => {
-                const s = d.series.find((x) => x.key === 'operating_margin');
-                return s ? { name: d.company.corp_name, series: s } : null;
-              })
-              .filter((x): x is NonNullable<typeof x> => x !== null);
+            const buildSeriesItems = (targetKey: Key) =>
+              cmp.companies
+                .map((d) => {
+                  const s = d.series.find((x) => x.key === targetKey);
+                  return s ? { name: d.company.corp_name, series: s } : null;
+                })
+                .filter((x): x is NonNullable<typeof x> => x !== null);
+
+            const primaryItems = buildSeriesItems(primaryTab.key);
+            const secondaryItems = buildSeriesItems(secondaryTab.key);
+            const baseCurrency = cmp.companies[0].company.currency;
 
             return (
-              <div className="space-y-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3">
-                  <span className="text-sm font-medium text-slate-800">
-                    비교 기준: {cmp.companies[0].company.fs_div} · {cmp.companies[0].company.currency} ·{' '}
-                    {formatPeriodLabel(cmp.period)}
-                  </span>
+              <div className="space-y-4">
+                {/* 상단 기준 및 AI 비교 실행 바 */}
+                <div className="fs-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="font-semibold">비교 기준</span>
+                    <span className="fs-subtle rounded-full border px-2.5 py-0.5 text-xs font-medium">
+                      {cmp.companies[0].company.fs_div} · {baseCurrency} · {formatPeriodLabel(cmp.period)}
+                    </span>
+                    <span className="fs-muted text-xs">
+                      (기준 기업: {cmp.companies[0].company.corp_name})
+                    </span>
+                  </div>
                   <button
                     type="button"
                     disabled={analyzeApi.state.kind === 'loading'}
                     onClick={() => void analyzeApi.execute(selectedCodes, cmp.period)}
-                    className="rounded-md bg-indigo-600 px-4 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    className="fs-btn-primary rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
                   >
                     {analyzeApi.state.kind === 'loading' ? 'AI 비교 분석 중...' : 'AI 비교 분석'}
                   </button>
                 </div>
 
-                {cmp.warnings.length > 0 && (
+                {visibleWarnings.length > 0 && (
                   <ul className="space-y-1 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
-                    {cmp.warnings.map((w, i) => (
+                    {visibleWarnings.map((w, i) => (
                       <li key={i}>• {w}</li>
                     ))}
                   </ul>
                 )}
 
-                {analyzeApi.state.kind === 'error' && (
-                  <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                    AI 분석 오류: {analyzeApi.state.message}
-                  </div>
-                )}
+                {/* 2컬럼 레이어 분리: 좌측(비교 요약 표 + 주요 지표 추이) / 우측(AI 비교 분석) */}
+                <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+                  {/* 좌측 메인 데이터 레이어 */}
+                  <div className="space-y-6 xl:col-span-7">
+                    {/* Layer 1: 비교 요약 테이블 */}
+                    <div className="fs-card overflow-hidden">
+                      <div className="flex items-center justify-between border-b px-5 py-3.5" style={{ borderColor: 'var(--fs-border)' }}>
+                        <h2 className="text-base font-bold">비교 요약</h2>
+                        <span className="fs-muted text-xs">첫 기업 대비 차이 병기</span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="min-w-full divide-y divide-slate-200 text-sm">
+                          <thead className="fs-subtle text-left text-xs font-semibold">
+                            <tr>
+                              <th className="px-4 py-3">구분</th>
+                              {cmp.companies.map((d, idx) => (
+                                <th key={d.company.corp_code} className="px-4 py-3 text-right">
+                                  <div className="font-bold">
+                                    {d.company.corp_name}
+                                    {idx === 0 && (
+                                      <span
+                                        className="ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                        style={{ backgroundColor: 'var(--fs-accent-soft)', color: 'var(--fs-accent-text)' }}
+                                      >
+                                        기준
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="fs-muted mt-0.5 text-[11px] font-normal">
+                                    {d.company.stock_code ?? d.company.corp_code}
+                                  </div>
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {COMPARE_ROWS.map((row) => (
+                              <tr key={row.key} className="hover:bg-slate-50/70">
+                                <td className="px-4 py-2.5 font-medium">{row.label}</td>
+                                {cmp.companies.map((d, idx) => {
+                                  const val = findValue([...d.accounts, ...d.metrics], row.key, cmp.period);
+                                  const text = formatValue(val);
+                                  const reason = formatStatusReason(val);
+                                  const diff =
+                                    idx === 0
+                                      ? null
+                                      : cmp.differences.find(
+                                          (x) =>
+                                            x.base_corp_code === baseCode &&
+                                            x.target_corp_code === d.company.corp_code &&
+                                            x.key === row.key &&
+                                            x.period === cmp.period
+                                        );
+                                  const isPositive = diff?.delta !== null && diff?.delta !== undefined && !String(diff.delta).startsWith('-') && String(diff.delta) !== '0';
+                                  const isNegative = diff?.delta !== null && diff?.delta !== undefined && String(diff.delta).startsWith('-');
 
-                {analyzeApi.state.kind === 'success' && (
-                  <AnalysisPanel
-                    analysis={analyzeApi.state.data}
-                    onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                  />
-                )}
-
-                {/* 지표 행 × 기업 열 비교 테이블(첫 기업 기준 차이 병기) */}
-                <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-                  <table className="min-w-full divide-y divide-slate-200 text-sm">
-                    <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
-                      <tr>
-                        <th className="px-4 py-3">항목</th>
-                        {cmp.companies.map((d, idx) => (
-                          <th key={d.company.corp_code} className="px-4 py-3 text-right">
-                            {d.company.corp_name}
-                            {idx === 0 ? ' (기준)' : ''}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {COMPARE_ROWS.map((row) => (
-                        <tr key={row.key} className="hover:bg-slate-50">
-                          <td className="px-4 py-2.5 font-medium text-slate-800">{row.label}</td>
-                          {cmp.companies.map((d, idx) => {
-                            const val = findValue([...d.accounts, ...d.metrics], row.key, cmp.period);
-                            const text = formatValue(val);
-                            const reason = formatStatusReason(val);
-                            const diff =
-                              idx === 0
-                                ? null
-                                : cmp.differences.find(
-                                    (x) =>
-                                      x.base_corp_code === baseCode &&
-                                      x.target_corp_code === d.company.corp_code &&
-                                      x.key === row.key &&
-                                      x.period === cmp.period
+                                  return (
+                                    <td key={d.company.corp_code} className="px-4 py-2.5 text-right">
+                                      <div className="flex flex-col items-end gap-0.5">
+                                        <span className={`fs-num font-mono font-medium ${text === 'N/A' ? 'fs-muted' : ''}`}>
+                                          {text}
+                                        </span>
+                                        {reason && <span className="text-[11px] text-amber-600">{reason}</span>}
+                                        {diff && (
+                                          <span
+                                            className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                                              isPositive
+                                                ? 'bg-emerald-50 text-emerald-700'
+                                                : isNegative
+                                                  ? 'bg-rose-50 text-rose-700'
+                                                  : 'fs-muted'
+                                            }`}
+                                          >
+                                            차이: {diff.delta !== null ? `${diff.delta} ${diff.unit}` : 'N/A'}
+                                          </span>
+                                        )}
+                                        {val && val.evidence_ids.length > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setEvidenceTarget({
+                                                title: `${d.company.corp_name} · ${row.label}`,
+                                                ids: val.evidence_ids,
+                                              })
+                                            }
+                                            className="fs-accent-link text-[11px] hover:underline"
+                                          >
+                                            근거
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
                                   );
+                                })}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
 
-                            return (
-                              <td key={d.company.corp_code} className="px-4 py-2.5 text-right">
-                                <div className="flex flex-col items-end">
-                                  <span className={`font-mono ${text === 'N/A' ? 'text-slate-400' : 'text-slate-900'}`}>
-                                    {text}
-                                  </span>
-                                  {reason && <span className="text-[11px] text-amber-700">{reason}</span>}
-                                  {diff && (
-                                    <span className="text-[11px] text-slate-500">
-                                      차이: {diff.delta !== null ? `${diff.delta} ${diff.unit}` : 'N/A'}
-                                    </span>
-                                  )}
-                                  {val && val.evidence_ids.length > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        setEvidenceTarget({
-                                          title: `${d.company.corp_name} · ${row.label}`,
-                                          ids: val.evidence_ids,
-                                        })
-                                      }
-                                      className="text-[11px] text-blue-600 hover:underline"
-                                    >
-                                      근거
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    {/* Layer 2: 주요 지표 추이 */}
+                    <div className="fs-card space-y-4 p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h2 className="text-base font-bold">주요 지표 추이</h2>
+                        <div className="fs-subtle flex flex-wrap items-center gap-1 rounded-lg border p-1">
+                          {CHART_TABS.map((tab) => (
+                            <button
+                              key={tab.key}
+                              type="button"
+                              onClick={() => setActiveChartKey(tab.key)}
+                              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                                activeChartKey === tab.key ? 'fs-btn-primary' : 'fs-muted hover:opacity-80'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
-                {/* 금액(매출)과 비율(영업이익률) 축 분리 비교 차트 */}
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  <TrendChart
-                    title="매출액 비교 추이"
-                    unit={cmp.companies[0].company.currency}
-                    items={revenueItems}
-                  />
-                  <TrendChart title="영업이익률 비교 추이" unit="%" items={opMarginItems} />
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <TrendChart
+                          title={`${primaryTab.label} 추이`}
+                          unit={primaryTab.isRatio ? '%' : baseCurrency}
+                          items={primaryItems}
+                        />
+                        <TrendChart
+                          title={`${secondaryTab.label} 추이`}
+                          unit={secondaryTab.isRatio ? '%' : baseCurrency}
+                          items={secondaryItems}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 우측 AI 비교 분석 레이어 */}
+                  <div className="xl:sticky xl:top-24 xl:col-span-5">
+                    {analyzeApi.state.kind === 'error' && (
+                      <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                        AI 분석 오류: {analyzeApi.state.message}
+                      </div>
+                    )}
+
+                    {analyzeApi.state.kind === 'success' && (
+                      <AnalysisPanel
+                        analysis={analyzeApi.state.data}
+                        onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                      />
+                    )}
+
+                    {(analyzeApi.state.kind === 'idle' || analyzeApi.state.kind === 'loading') && (
+                      <div className="fs-card space-y-4 p-5">
+                        <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--fs-border)' }}>
+                          <h2 className="text-base font-bold">AI 비교 분석</h2>
+                          <span
+                            className="rounded-full px-2.5 py-0.5 text-xs font-medium"
+                            style={{ backgroundColor: 'var(--fs-accent-soft)', color: 'var(--fs-accent-text)' }}
+                          >
+                            AI 재무 분석
+                          </span>
+                        </div>
+                        <div className="fs-subtle rounded-xl border p-4 text-sm leading-relaxed">
+                          <p className="font-medium">
+                            {analyzeApi.state.kind === 'loading'
+                              ? '선택한 기업의 수익성·성장성·안정성을 비교 분석하고 있습니다...'
+                              : '상단의 「AI 비교 분석」 버튼을 누르면 수익성·성장성·안정성 비교 및 근거 기반 종합 요약이 이 영역에 표시됩니다.'}
+                          </p>
+                          <p className="fs-muted mt-1.5 text-xs">
+                            모든 분석 문장은 계산된 재무 수치와 원문 근거 ID(fact_ids) 검증을 거쳐 생성됩니다.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={analyzeApi.state.kind === 'loading'}
+                          onClick={() => void analyzeApi.execute(selectedCodes, cmp.period)}
+                          className="fs-btn-primary w-full rounded-lg py-2.5 text-sm font-semibold disabled:opacity-50"
+                        >
+                          {analyzeApi.state.kind === 'loading' ? 'AI 비교 분석 중...' : 'AI 비교 분석 실행'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -262,7 +375,3 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
     </section>
   );
 }
-
-/**
- * 선택 변경 시 이전 응답을 즉시 폐기하고 409 기준 불일치 안내 및 서버 계산 차이를 그대로 노출하는 비교 페이지
- */
