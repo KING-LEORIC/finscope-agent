@@ -876,3 +876,78 @@ def test_router_and_tools_do_not_log_sensitive_data(
         msg = rec.getMessage()
         assert "SECRET_TOKEN_12345" not in msg
         assert secret_question not in msg
+
+
+@pytest.mark.parametrize(
+    ("question", "key", "bounds"),
+    [
+        ("부채비율 30%에서 60% 사이 기업", "debt_ratio", [("gte", "30"), ("lte", "60")]),
+        ("영업이익률 기준으로 마이너스 5퍼센트 밑도는 기업", "operating_margin", [("lt", "-5")]),
+        ("#부채비율 #５０％ 이하 #기업", "debt_ratio", [("lte", "50")]),
+        ("부채비율 오십 퍼센트 이하 기업", "debt_ratio", [("lte", "50")]),
+        ("매출 1억 원 이상 기업", "revenue", [("gte", "100000000")]),
+    ],
+)
+def test_search_parses_complete_threshold_expression(router_repo, empty_ctx, question, key, bounds):
+    """범위의 양 끝, 부호, 단위를 조회 조건으로 보존한다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "READY"
+    assert result.search_request is not None
+    assert result.search_request["filters"] == [
+        {"key": key, "op": op, "value": value} for op, value in bounds
+    ]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "부채비율 20% 이하이고 영업이이률 15% 이상인 기업 검색",
+        "부채비율 60%에서 30% 사이인 기업",
+        "부채비율 20% 이하 또는 ROE 30% 이상인 기업",
+        "부채비율 50% 이하인 외화 결산 기업",
+        "매출 1억원 이상인 USD 기업",
+        "작년 기준 부채비율 50% 이하인 기업",
+        "영업이익률 상위 10.5개",
+        "순이익이 3기 연속 증가한 기업 찾아줘",
+        "매출이 연속으로 늘고 줄어든 기업",
+    ],
+)
+def test_search_rejects_an_unapplied_condition(router_repo, empty_ctx, question):
+    """지원하지 못한 조건을 버린 채 남은 조건으로 조회하지 않는다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == "NEED_CLARIFICATION"
+    assert result.search_request is None
+
+
+def test_search_keeps_filter_and_ranking_metric_separate(router_repo, empty_ctx):
+    """앞쪽의 유동비율은 필터, 뒤쪽의 매출증가율은 정렬 기준이다."""
+    result = plan("유동비율 120% 이상인 기업 중 매출 증가율 높은 순 3개", empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.search_request is not None
+    assert result.search_request["filters"] == [{"key": "current_ratio", "op": "gte", "value": "120"}]
+    assert result.search_request["sort"] == {"key": "revenue_growth", "direction": "desc"}
+    assert result.search_request["page_size"] == 3
+
+
+def test_compare_keeps_connectors_between_requested_metrics(router_repo, empty_ctx):
+    """재무지표를 잇는 조사 '과'를 기업 구분자로 처리하지 않는다."""
+    result = plan("삼성전자와 SK하이닉스의 부채비율과 영업이익률을 비교해줘", empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent, result.needs_analysis) == ("READY", "COMPARE", True)
+    assert result.corp_codes == ("00126380", "00164779")
+
+
+def test_group_name_requires_confirmation_but_code_resolves(empty_ctx):
+    """같은 접두어를 공유하는 그룹명은 후보를 안내하고 입력한 종목코드는 확정한다."""
+    holding = _make_detail("00134593", "034730", "SK")
+    affiliate = _make_detail("00164779", "000660", "SK하이닉스")
+    repo = FakeRepository([holding, affiliate], {})
+
+    ambiguous = plan("SK 부채비율 얼마야?", empty_ctx, _deadline(), repository=repo)
+    coded = plan("034730 부채비율 얼마야?", empty_ctx, _deadline(), repository=repo)
+
+    assert ambiguous.state == "NEED_CLARIFICATION"
+    assert "SK(034730)" in ambiguous.message and "SK하이닉스(000660)" in ambiguous.message
+    assert coded.corp_codes == ("00134593",)
