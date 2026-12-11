@@ -28,6 +28,7 @@ def bundle_factory(fake_repository):
         fs_div="CFS",
         operating_income=14,
         current_assets=50,
+        revenue_evidence=True,
     ):
         company = replace(
             base.company,
@@ -52,6 +53,11 @@ def bundle_factory(fake_repository):
                     value=Decimal(amount) if amount is not None else None,
                     status="OK" if amount is not None else "MISSING_AMOUNT",
                     unit=currency,
+                    evidence_ids=(
+                        ()
+                        if point.key == "revenue" and not revenue_evidence
+                        else point.evidence_ids
+                    ),
                 )
             )
         return replace(base, company=company, accounts=tuple(accounts))
@@ -133,6 +139,46 @@ def test_sort_keeps_null_last_and_corp_code_ties_in_both_directions(bundle_facto
     assert _codes(ascending) == ["00000001", "00000003", "00000004", "00000002"]
     assert _codes(names) == ["00000001", "00000003", "00000004", "00000002"]
     assert repository.list_companies.call_count == 1
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+def test_rank_excludes_missing_value_and_missing_evidence_before_paging(
+    bundle_factory, direction
+):
+    service = FinanceService(
+        _repository(
+            bundle_factory("00000001", (100, 120, None)),
+            bundle_factory("00000002", (100, 120, 900), revenue_evidence=False),
+            bundle_factory("00000003", (100, 120, 100)),
+        )
+    )
+    request = SearchRequest(
+        sort={"key": "revenue", "direction": direction}, page_size=1
+    ).to_internal()
+
+    ranked = service.screen(request, rank_only=True)
+    second = service.screen({**request, "page": 2}, rank_only=True)
+    browsing = service.screen(request)
+
+    assert (ranked.total, ranked.excluded_missing, _codes(ranked)) == (
+        1,
+        2,
+        ["00000003"],
+    )
+    assert ranked.averages[0].count == ranked.medians[0].count == 1
+    assert second.rows == ()
+    assert (browsing.total, browsing.excluded_missing) == (3, 0)
+
+
+def test_oldest_revenue_growth_has_no_rankable_companies(bundle_factory):
+    service = FinanceService(_repository(bundle_factory("00000001")))
+    request = SearchRequest(
+        period="two_back", sort={"key": "revenue_growth", "direction": "asc"}
+    ).to_internal()
+
+    ranked = service.screen(request, rank_only=True)
+
+    assert (ranked.total, ranked.excluded_missing, ranked.rows) == (0, 1, ())
 
 
 def test_query_currency_and_statement_basis_filters(bundle_factory):
@@ -267,11 +313,16 @@ def test_median_uses_filtered_unrounded_samples_across_pages(bundle_factory):
     all_results = service.screen(SearchRequest().to_internal())
     filters = [{"key": "revenue", "op": "gte", "value": "200"}]
     first = service.screen(SearchRequest(filters=filters, page_size=1).to_internal())
-    last = service.screen(SearchRequest(filters=filters, page_size=1, page=3).to_internal())
+    last = service.screen(
+        SearchRequest(filters=filters, page_size=1, page=3).to_internal()
+    )
     empty = service.screen(SearchRequest(currency="JPY").to_internal())
 
     assert [item.key for item in all_results.medians] == list(METRIC_KEYS)
-    assert (all_results.medians[0].value, all_results.medians[0].count) == (Decimal("7.504"), 3)
+    assert (all_results.medians[0].value, all_results.medians[0].count) == (
+        Decimal("7.504"),
+        3,
+    )
     assert all_results.averages[0].value != all_results.medians[0].value
     assert first.total == 3
     assert (first.medians[0].value, first.medians[0].count) == (Decimal("5.629"), 2)
