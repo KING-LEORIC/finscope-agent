@@ -12,7 +12,7 @@ import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 import type { DesignTheme } from '../components/Layout';
 // 정밀 문자열 포맷터 및 단위 타입 참조 목적
-import { type DisplayScale, formatPeriodLabel, formatValue } from '../utils/formatters';
+import { type DisplayScale, SCALE_OPTIONS, formatPeriodLabel, formatValue, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
 // localStorage 기반 채팅 세션 저장·복원 유틸리티 참조 목적
 import {
   type ChatEntry,
@@ -58,13 +58,6 @@ const STATUS_BADGE: Record<AgentResponse['status'], { label: string; style: stri
   UNSUPPORTED: { label: '미지원 요청', style: 'bg-slate-100 text-slate-700 border-slate-300' },
 };
 
-const SCALE_OPTIONS: Array<{ id: DisplayScale; label: string }> = [
-  { id: 'base', label: '원문' },
-  { id: 'man', label: '만' },
-  { id: 'eok', label: '억' },
-  { id: 'jo', label: '조' },
-];
-
 /**
 - 세션 저장소 연동, 시안 A~D 내부 기록 패널 및 시안 E 사이드바 동기화 지원 렌더링
  */
@@ -85,7 +78,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [historyOpen, setHistoryOpen] = useState(true);
   const [question, setQuestion] = useState('');
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
-  const [displayScale, setDisplayScale] = useState<DisplayScale>('base');
+  const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
 
   const handledNavKeyRef = useRef<string | null>(null);
   const pendingRequestRef = useRef<{
@@ -251,7 +244,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setDisplayScale(opt.id)}
+                onClick={() => { setDisplayScale(opt.id); saveDisplayScale(opt.id); }}
                 className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
                   displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
                 }`}
