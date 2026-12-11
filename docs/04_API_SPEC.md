@@ -112,7 +112,7 @@ D: test_api.py, test_contract.py / A: client.test.ts
 | `fs_div` | `FsDiv` / `null` | 선택 | `null` | null이면 연결/별도 모두 탐색 |
 | `period` | `Period` | 선택 | `"current"` | 선택 기간 슬롯 |
 | `filters` | [Filter](#filter)[] | 선택 | `[]` | 최대 개수 10; AND 수치 조건 |
-| `trends` | [Trend](#trend)[] | 선택 | `[]` | 최대 개수 2; 중복 금지; 3기간 엄격 증가·감소; 같은 key 중복 금지 |
+| `trends` | [Trend](#trend)[] | 선택 | `[]` | 전전기·전기·당기 추세, 지표별 한 조건, 최대 2개 |
 | `sort` | [Sort](#sort) | 선택 | `{"key":"revenue","direction":"desc"}` | 정렬 기준 |
 | `page` | `integer` | 선택 | `1` | 최솟값 1; 최댓값 1000000; 페이지 번호 |
 | `page_size` | `integer` | 선택 | `20` | 최솟값 1; 최댓값 100; 페이지 크기 |
@@ -753,7 +753,9 @@ D: test_router.py, test_agent.py, test_api.py, test_contract.py / A: pages.test.
 | 필드 | wire 타입 | 제한 | 의미 / UI |
 |---|---|---|---|
 | `key` | `revenue / operating_income` | — | 3기간 추세 대상 |
-| `direction` | `increasing / decreasing` | — | 엄격 증가/감소 조건 |
+| `direction` | `increasing / decreasing / any_decrease / no_decrease` | — | 두 구간 모두 증가 / 두 구간 모두 감소 / 한 구간 이상 감소 / 두 구간 모두 유지 또는 증가 |
+
+`any_decrease`와 `no_decrease`는 전전기→전기, 전기→당기를 비교합니다. 두 구간의 값·근거·통화 및 연속 기수를 확인할 수 있어야 합니다. 다른 조건에 명시적으로 불충족하지 않은 기업에서 한 구간이라도 판정할 수 없으면 `excluded_missing`에 포함합니다.
 
 #### Sort
 | 필드 | wire 타입 | 제한 | 의미 / UI |
