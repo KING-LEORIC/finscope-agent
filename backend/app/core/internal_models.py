@@ -231,6 +231,8 @@ class QueryPlan:
     period: Period
     needs_analysis: bool
     message: str
+    # 순위 제외 정책은 Agent 내부 계획에서만 전달한다.
+    rank_only: bool = False
 
 
 class Context(TypedDict):
