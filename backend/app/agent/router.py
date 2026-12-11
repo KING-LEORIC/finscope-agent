@@ -231,17 +231,36 @@ _SUBJECT_TERM = (
     rf"재무|실적|수익성|안정성|성장성|현금흐름|상세(?:\s*재무)?(?:\s*정보)?|정보|"
     rf"(?:전체|모든)\s*(?:재무\s*)?(?:항목|지표)|지표|{_FILTER_KEY_ALT})"
 )
+# 질문 꼬리에서 지표와 함께 붙는 수치·근거·조회 표현만 허용한다.
+_SUBJECT_TAIL = (
+    r"(?:\s*(?:[을를은는만이가]|으로|로))?"
+    r"(?:\s*(?:값|수치|금액|숫자|차이|격차|재무제표\s+근거|근거|출처|"
+    r"함께|같이|포함(?:해서)?|있는|붙여|들어|주며|기준(?:으로)?|"
+    r"분석(?:해|하고|으로)?|설명(?:해)?|요약(?:해)?|해석(?:해)?|진단(?:해)?|평가(?:해)?|"
+    r"확인(?:해)?|조회(?:해)?|보여(?:주며)?|알려|얼마(?:야|인가요|였어|인지)?|"
+    r"궁금해|부탁해|봐|좀|줄래|줘|주세요)(?:[을를은는만이가도와를로])?){0,14}"
+)
 _COMPANY_SUBJECT_RE = re.compile(
     rf"(?:의\s*|\s+)(?:최근\s+)?(?P<subject>{_SUBJECT_TERM}"
-    rf"(?:\s*(?:중심으로|와|과|및)\s*{_SUBJECT_TERM})*)\s*(?:[을를은는만])?$", re.IGNORECASE
+    rf"(?:\s*(?:중심으로|와|과|및)\s*{_SUBJECT_TERM})*){_SUBJECT_TAIL}[?.!]*$", re.IGNORECASE
 )
 _DETAIL_ACTION_RE = re.compile(
     r"(?:(?:분석|설명|요약|해석|진단|평가|보여|알려|조회)(?:\s*해)?(?:\s*(?:줘|주세요))?|"
     r"얼마(?:야|인가요)?|어때|괜찮아|변화|좀)$"
 )
 _DETAIL_KW_RE = re.compile(r"상세|재무\s*제표|정보")
-_COMPANY_TOKEN_PERIOD_RE = re.compile(r"(?:^|\s)(?:전전기|전기|당기)(?:\s*기준)?(?=\s|$)")
+_PERIOD_RANGE_RE = re.compile(r"(?<![가-힣])(전전기|전기|당기)\s*부터\s*(전전기|전기|당기)\s*까지")
+_PERIOD_NAMES: dict[str, Period] = {"전전기": "two_back", "전기": "previous", "당기": "current"}
+_COMPANY_TOKEN_PERIOD_RE = re.compile(
+    r"(?:^|\s)(?P<period>전전기|전기|당기|2기\s*전)(?:[에의]|\s*기준(?:으로)?)?(?=\s|[,.?!]|$)"
+)
+_TREND_WINDOW_RE = re.compile(
+    r"(?<![0-9.,])(?P<count>[0-9]+(?:[.,][0-9]+)?)\s*(?:개\s*기수|개\s*기간|기)\s*(?=연속|동안|내내)"
+)
 _CODE_TOKEN_RE = re.compile(r"\b([0-9]{8}|[0-9A-Z]{6})\b")
+_LABELED_CODE_RE = re.compile(
+    r"종목\s*코드\s*:?\s*([0-9]{8}|[0-9A-Z]{6})[의을를은는이가]?", re.IGNORECASE
+)
 _METRIC_LOOKUP_RE = re.compile(
     rf"^(?P<company>.+?)(?:의\s*|\s+)(?:(?:전전기|전기|당기)\s+)?"
     rf"(?:{_FILTER_KEY_ALT}|재무\s*지표|지표)(?:\s*[을를은는만])?"
@@ -252,7 +271,10 @@ _SORT_CUE_RE = re.compile(
     r"(?P<asc>낮은\s*순|작은\s*순|적은\s*순|오름차순|가장\s*낮은|하위)|"
     r"높은\s*순|큰\s*순|많은\s*순|내림차순|가장\s*높은|상위|\btop\b|\d+\s*위\s*까지|순위", re.IGNORECASE
 )
-_RANK_COUNT_RE = re.compile(r"(?:상위|하위|\btop)\s*(\d+)|(?:\s|^)(\d+)\s*(?:개|곳|건|명|위\s*까지)", re.IGNORECASE)
+_RANK_COUNT_RE = re.compile(
+    r"(?:상위|하위|\btop)\s*(\d+)|(?:\s|^)(\d+)\s*(?:개(?!\s*(?:기수|기간|년|월|분기))|곳|건|명|위\s*까지)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -421,11 +443,11 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
 
 def _extract_period(question: str) -> Period:
     """질문의 회계 기간을 읽고 생략된 경우 당기로 처리한다."""
-    # '전전기'에도 '전기'가 포함되므로 전전기를 먼저 확인한다.
-    if "전전기" in question or "2기전" in question:
-        return "two_back"
-    if "전기" in question:
-        return "previous"
+    # 기간 범위의 마지막 기를 결과 표의 기준으로 삼는다.
+    if window := _PERIOD_RANGE_RE.search(question):
+        return _PERIOD_NAMES[window[2]]
+    if match := _COMPANY_TOKEN_PERIOD_RE.search(question):
+        return _PERIOD_NAMES.get(match["period"], "two_back")
     return "current"
 
 
@@ -540,7 +562,7 @@ def _extract_trends(question: str) -> tuple[list[Trend], str | None]:
     """지표마다 다음 지표가 나오기 전까지의 문구에서 추세 방향을 찾는다."""
     matches = list(_METRIC_RE.finditer(question))
     directions: dict[Key, Literal["increasing", "decreasing"]] = {}
-    inc_kw = ("증가", "상승", "성장", "우상향", "늘")
+    inc_kw = ("증가", "상승", "성장", "우상향", "늘", "오른", "올랐", "커지")
     dec_kw = ("감소", "하락", "축소", "우하향", "떨어지", "떨어졌", "줄")
 
     for idx, match in enumerate(matches):
@@ -590,6 +612,21 @@ def _clean_company_token(raw: str) -> str:
     return _COMPANY_SUBJECT_RE.sub("", text).strip()
 
 
+def _resolve_question_target(query: str, repository: DataRepository) -> CompanyResolution:
+    """명시 코드나 정확한 이름을 확인하고, 미식별 이름에 한해 조사를 제거한다."""
+    if code := _LABELED_CODE_RE.fullmatch(query):
+        return resolve_company_target(code[1].upper(), repository)
+    original = resolve_company_target(query, repository)
+    if original.status != "not_found":
+        return original
+    stem = re.sub(r"[의을를은는이가만]$", "", query).rstrip()
+    if stem and stem != query:
+        stripped = resolve_company_target(stem, repository)
+        if stripped.status != "not_found":
+            return stripped
+    return original
+
+
 def _split_compare_targets(question: str, repository: DataRepository) -> tuple[list[str], bool, bool]:
     """먼저 비교 주제를 분리해 지표 사이의 접속사를 기업 구분자로 읽지 않는다."""
     request = _COMPARE_CUE_RE.search(question)
@@ -598,6 +635,8 @@ def _split_compare_targets(question: str, repository: DataRepository) -> tuple[l
             question = re.sub(r"^(?:\s*해)?(?:\s*(?:줘|주세요|봐))?\s*", "", question[request.end():])
         else:
             question = question[:request.start()].strip()
+    # 기수와 '기준으로'를 먼저 걷어내야 마지막 기업 뒤의 비교 항목을 찾을 수 있다.
+    question = _COMPANY_TOKEN_PERIOD_RE.sub(" ", question).strip()
     subject = _COMPANY_SUBJECT_RE.search(question)
     has_metric = bool(subject and _METRIC_RE.search(subject["subject"]))
     if subject:
@@ -612,7 +651,7 @@ def _split_compare_targets(question: str, repository: DataRepository) -> tuple[l
         # 정식명이 '기아'처럼 조사와 비슷한 글자로 끝나도 원래 이름을 우선한다.
         if not token:
             continue
-        if resolve_company_target(token, repository).status == "not_found":
+        if _resolve_question_target(token, repository).status == "not_found":
             split = [part for part in re.split(r"[와과]\s+", token) if part]
             targets.extend(split)
         else:
@@ -729,6 +768,12 @@ class AgentRouter:
             return _clarification("회계연도를 당기·전기·전전기 중에서 지정해 주세요.", period=period)
         q = _DETAIL_PERIOD_CUE_RE.sub(" ", q).strip()
         q = _search_text(q).strip()
+        # 지원 범위 밖의 기수를 3기 추세로 바꾼 정상 응답을 반환하지 않는다.
+        if any(
+            Decimal(match["count"].replace(",", ".")) != 3
+            for match in _TREND_WINDOW_RE.finditer(q)
+        ):
+            return _clarification("연속 추세는 전전기부터 당기까지 3기 기준으로 조회합니다.", period=period)
         filters, unread_filter = _extract_filters(q)
         if unread_filter:
             return _clarification("해석하지 못한 수치 조건이 있습니다. 지표, 단위와 범위를 확인해 주세요.", period=period)
@@ -738,6 +783,8 @@ class AgentRouter:
         trends, trend_error = _extract_trends(q)
         if trend_error:
             return _clarification(trend_error, period=period)
+        if trends and (window := _PERIOD_RANGE_RE.search(q)) and window.groups() != ("전전기", "당기"):
+            return _clarification("연속 추세는 전전기부터 당기까지 3기 기준으로 조회합니다.", period=period)
         if (filters or trends) and re.search(r"또는|혹은|이거나", q):
             return _clarification("동시에 적용할 검색 조건을 지정해 주세요.", period=period)
 
@@ -757,7 +804,7 @@ class AgentRouter:
                     return _clarification("비교는 최대 5개 기업까지 가능합니다.", period=period)
                 resolved_codes: list[str] = []
                 for t in targets:
-                    res = resolve_company_target(t, self._repository)
+                    res = _resolve_question_target(t, self._repository)
                     if res.company is None:
                         return _company_clarification(t, res, period)
                     resolved_codes.append(res.company.corp_code)
@@ -774,8 +821,16 @@ class AgentRouter:
 
         # 기업명과 지표가 명시된 요청은 ‘조회해 줘’ 때문에 일반 검색으로 분류되기 전에 확인한다.
         metric_lookup = _METRIC_LOOKUP_RE.fullmatch(q)
-        if metric_lookup is not None and not (filters or trends):
-            return self._plan_metric_lookup(_clean_company_token(metric_lookup["company"]), period)
+        if not (filters or trends):
+            if metric_lookup is not None:
+                return self._plan_metric_lookup(_clean_company_token(metric_lookup["company"]), period)
+
+            # 지표 뒤의 근거·수치 요청을 회사명에 포함하지 않는다. 원문은 보고서에 그대로 전달한다.
+            scoped_question = _COMPANY_TOKEN_PERIOD_RE.sub(" ", q).strip()
+            subject = _COMPANY_SUBJECT_RE.search(scoped_question)
+            if subject and _METRIC_RE.search(subject["subject"]):
+                target = scoped_question[:subject.start()].strip()
+                return self._plan_metric_lookup(target, period, analyze=bool(_ANALYSIS_KW_RE.search(q)))
 
         # 2) SEARCH
         currency, curr_ok = _extract_currency(q)
@@ -838,7 +893,7 @@ class AgentRouter:
             ):
                 codes = tuple(context["corp_codes"][:1])
             elif target:
-                res = resolve_company_target(target, self._repository)
+                res = _resolve_question_target(target, self._repository)
                 if res.company is None:
                     return _company_clarification(target, res, period)
                 codes = (res.company.corp_code,)
@@ -858,14 +913,16 @@ class AgentRouter:
 
         return None
 
-    def _plan_metric_lookup(self, target: str, period: Period) -> QueryPlan:
-        """명시된 기업의 상세 수치로 연결하고 비슷한 이름은 후보를 안내한다."""
-        resolution = resolve_company_target(target, self._repository)
+    def _plan_metric_lookup(
+        self, target: str, period: Period, *, analyze: bool = False
+    ) -> QueryPlan:
+        """명시된 기업의 지표 요청을 조회 또는 근거 분석으로 연결한다."""
+        resolution = _resolve_question_target(target, self._repository)
         if resolution.company is None:
             return _company_clarification(target, resolution, period)
         return QueryPlan(
             state="READY",
-            intent="DETAIL",
+            intent="ANALYZE" if analyze else "DETAIL",
             search_request=None,
             corp_codes=(resolution.company.corp_code,),
             period=period,
