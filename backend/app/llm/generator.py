@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from jsonschema import Draft202012Validator, ValidationError
 
+from app.core.english_finance import english_metric_keys
 from app.core.errors import LLMError, LLMInvalidOutputError, LLMTimeoutError
 from app.core.internal_models import (
     AnalysisFacts,
@@ -1227,7 +1228,7 @@ def _requested_keys(question: str) -> set[Key]:
     """전체 비교 요청과 특정 항목 비교 요청을 구분한다."""
     # ‘영업 이익률’처럼 한글 지표명이 띄어 쓰여도 긴 항목명부터 인식한다.
     query = re.sub(r"(?<=[가-힣])\s+(?=[가-힣])", "", question.casefold())
-    return {_QUERY_KEYS[match.group()] for match in _KEY_PATTERN.finditer(query)}
+    return {_QUERY_KEYS[match.group()] for match in _KEY_PATTERN.finditer(query)} | english_metric_keys(question)
 
 
 def _asks_for_trend(query: str) -> bool:
