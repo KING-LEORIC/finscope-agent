@@ -31,14 +31,14 @@ from scripts.verify_agent_examples import _filters, _trends
 from scripts.verify_agent_quality import _judge, _observe_quality
 
 ROOT = Path(__file__).resolve().parents[2]
-CASE_LINE = re.compile(r"\| ((?:H-[A-J]\d{2}|Q-\d+)) \| (.+?) \| `(\{.*\})` \|")
+CASE_LINE = re.compile(r"\| ((?:H-[A-J]\d{2}|Q-\d+|EN-\d{3})) \| (.+?) \| `(\{.*\})` \|")
 
 
 def load_cases(path):
     """Read the expected outcomes from the Markdown used for review."""
     cases = []
     for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.startswith(("| H-", "| Q-")):
+        if not line.startswith(("| H-", "| Q-", "| EN-")):
             continue
         match = CASE_LINE.fullmatch(line)
         if match is None:
@@ -209,10 +209,10 @@ def check_evidence(repository, body, spec):
     }
 
 
-def run(db, cases):
-    """Exercise the normal HTTP route with live model clients and without a KRX refresh."""
+def run(db, cases, *, offline=False):
+    """Exercise the normal HTTP route without a KRX refresh, optionally without model calls."""
     settings = Settings()
-    if not settings.llm_api_key.strip() or not settings.llm_model.strip():
+    if not offline and (not settings.llm_api_key.strip() or not settings.llm_model.strip()):
         raise RuntimeError("LLM_API_KEY and LLM_MODEL are required")
     with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as conn:
         dataset_id, digest = conn.execute("SELECT dataset_id, sha256 FROM datasets").fetchone()
@@ -222,11 +222,11 @@ def run(db, cases):
     finance = FinanceService(repository, build_index(repository))
     planner_llm = ObservedLLM(settings, planner=True)
     report_llm = ObservedLLM(settings)
-    planner = ObservedRouter(repository, llm_client=planner_llm)
+    planner = ObservedRouter(repository, llm_client=None if offline else planner_llm)
     app = create_app(run_startup=False)
     app.state.ready_state = ReadyState(digest, repository.company_count)
     app.state.agent_service = AgentService(
-        repository, finance, DefaultReportGenerator(report_llm), planner
+        repository, finance, DefaultReportGenerator(None if offline else report_llm), planner
     )
     trace = RouteTrace()
     namespaces = [logging.getLogger(f"finscope.agent.{part}") for part in ("router", "tools")]
@@ -235,10 +235,14 @@ def run(db, cases):
         logger.setLevel(logging.INFO)
         logger.addHandler(trace)
     outcomes = []
+    skipped = []
     try:
         with TestClient(app, raise_server_exceptions=False) as client:
             for case in cases:
                 spec = case["expected"]
+                if offline and spec["routes"] == ["llm"]:
+                    skipped.append(case["id"])
+                    continue
                 trace.sources.clear()
                 trace.tools.clear()
                 planner.last_plan = None
@@ -276,7 +280,8 @@ def run(db, cases):
             logger.setLevel(level)
     english_control = expected_search({"filters": [{"key": "debt_ratio", "op": "lt", "value": "50"}]})
     return {
-        "configured_model": settings.llm_model, "database_sha256": digest,
+        "configured_model": settings.llm_model, "offline": offline, "skipped": skipped,
+        "database_sha256": digest,
         "krx_snapshot": snapshot, "company_count": repository.company_count,
         "revision": subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip(),
         "routes": dict(Counter(row["route"] for row in outcomes)),
@@ -290,8 +295,9 @@ def main():
     parser.add_argument("--cases", type=Path, default=ROOT / "reports/C/testing/agent-live-t07-cases.md")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--db", type=Path)
+    parser.add_argument("--offline", action="store_true", help="omit LLM planner cases and use fallback reports")
     args = parser.parse_args()
-    report = run(args.db or Settings().db_path, load_cases(args.cases))
+    report = run(args.db or Settings().db_path, load_cases(args.cases), offline=args.offline)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
     return int(any(row["issues"] for row in report["outcomes"]))
 
