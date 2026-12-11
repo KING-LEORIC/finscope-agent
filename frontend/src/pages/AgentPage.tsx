@@ -28,7 +28,7 @@ import {
 import type { AgentRequest, AgentResponse, Context, Key } from '../api/types';
 
 /**
-- 새 채팅·채팅 기록 복원(localStorage)과 탐색 화면 질문 자동 실행을 지원하는 AI Agent 페이지
+ * 새 채팅·채팅 기록 복원(localStorage)과 탐색 화면 질문 자동 실행을 지원하는 AI Agent 페이지
  */
 
 type AgentPageProps = {
@@ -59,7 +59,7 @@ const STATUS_BADGE: Record<AgentResponse['status'], { label: string; style: stri
 };
 
 /**
-- 세션 저장소 연동, 시안 A~D 내부 기록 패널 및 시안 E 사이드바 동기화 지원 렌더링
+ * 세션 저장소 연동, 시안 A~D 내부 기록 패널 및 시안 E 사이드바 동기화 지원 렌더링
  */
 export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -79,10 +79,14 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [question, setQuestion] = useState('');
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
+  // 최근 복사된 답변 카드 ID(복사 아이콘 피드백 표시용)
+  const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const handledNavKeyRef = useRef<string | null>(null);
   // 새 질문·답변 추가 시 최신 대화(하단)로 자동 스크롤하기 위한 앵커 참조
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
+  // 질문 길이에 따라 위로 자동 확장되는 입력창 참조
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingRequestRef = useRef<{
     question: string;
     sessionId: string | null;
@@ -96,8 +100,16 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 
   // 대화가 추가되거나 로딩이 시작될 때 최신 질문·답변이 있는 하단으로 부드럽게 스크롤
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    chatBottomRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
   }, [history.length, agentApi.state.kind]);
+  // 질문 텍스트 길이에 맞춰 입력창 높이를 1줄~최대 160px까지 자동 조절
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [question]);
+
   const context: Context = activeSession?.context ?? { corp_codes: selectedCodes.slice(0, 5), last_intent: null };
 
   useEffect(() => {
@@ -211,6 +223,25 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     submitQuestion(question);
+  };
+
+  /**
+   * AI 답변 본문(메시지 및 분석 요약 포함)을 클립보드에 복사
+   */
+  const handleCopyAnswer = async (entryId: number, res: AgentResponse) => {
+    const parts = [res.message];
+    if (res.analysis?.summary) {
+      parts.push('', res.analysis.summary);
+    }
+    try {
+      await navigator.clipboard?.writeText(parts.join('\n'));
+      setCopiedId(entryId);
+      window.setTimeout(() => {
+        setCopiedId((prev) => (prev === entryId ? null : prev));
+      }, 1500);
+    } catch {
+      // 클립보드 권한이 없는 환경 무시
+    }
   };
 
   return (
@@ -331,11 +362,26 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 
           <div className="space-y-6">
             {history.map((item) => {
+              // 사용자 질문 말풍선(우측 정렬)
+              const userBubble = (
+                <div className="flex justify-end">
+                  <div
+                    className="max-w-[82%] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-xs"
+                    style={{ backgroundColor: 'var(--fs-accent)' }}
+                  >
+                    {item.question}
+                  </div>
+                </div>
+              );
+
               if (item.error) {
                 return (
-                  <div key={item.id} className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-                    <p className="font-semibold">질문: {item.question}</p>
-                    <p className="mt-1">오류: {item.error}</p>
+                  <div key={item.id} className="space-y-3">
+                    {userBubble}
+                    <div className="max-w-[92%] rounded-2xl rounded-tl-sm border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                      <p className="font-semibold">오류</p>
+                      <p className="mt-1">{item.error}</p>
+                    </div>
                   </div>
                 );
               }
@@ -344,123 +390,157 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 
               const badge = STATUS_BADGE[res.status];
               const panels = agentPanels(res);
+              const isCopied = copiedId === item.id;
 
               return (
-                <article key={item.id} className="fs-card space-y-4 p-5">
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
-                    style={{ borderColor: 'var(--fs-border)' }}
-                  >
-                    <p className="font-semibold">Q. {item.question}</p>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{res.intent}</span>
-                      <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.style}`}>
-                        {badge.label}
-                      </span>
-                    </div>
-                  </div>
+                <div key={item.id} className="space-y-3">
+                  {userBubble}
 
-                  <p className="text-sm">{res.message}</p>
-
-                  {panels.includes('search') && res.search && (
-                    <div className="space-y-2">
-                      <p className="fs-muted text-xs">
-                        전체 {res.search.total}건 중 {res.search.rows.length}건 표시
-                        {res.analysis ? ` · 분석 대상(${res.analysis.corp_codes.join(', ')})` : ''}
-                      </p>
-                      <FinanceTable
-                        rows={res.search.rows}
-                        period={res.search.applied.period}
-                        selectedCodes={selectedCodes}
-                        scale={displayScale}
-                        onToggleSelect={onToggleSelect}
-                        onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                      />
-                    </div>
-                  )}
-
-                  {panels.includes('detail') && res.detail && (
-                    <div className="space-y-3">
-                      <p className="text-sm font-semibold">
-                        {res.detail.company.corp_name} ({res.detail.company.stock_code}) · {res.detail.company.fs_div}/
-                        {res.detail.company.currency}
-                      </p>
-                      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                        {DETAIL_KEYS.map((dk) => (
-                          <MetricCard
-                            key={dk.key}
-                            label={dk.label}
-                            scale={displayScale}
-                            item={findValue([...res.detail!.accounts, ...res.detail!.metrics], dk.key, 'current')}
-                            onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                          />
-                        ))}
+                  {/* AI 답변 말풍선·결과 카드(좌측 정렬) */}
+                  <article className="fs-card space-y-4 rounded-2xl rounded-tl-sm p-5">
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
+                      style={{ borderColor: 'var(--fs-border)' }}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-black text-white"
+                          style={{ backgroundColor: 'var(--fs-accent)' }}
+                        >
+                          F
+                        </span>
+                        <span className="text-xs font-bold">FinSight AI</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{res.intent}</span>
+                        <span className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${badge.style}`}>
+                          {badge.label}
+                        </span>
                       </div>
                     </div>
-                  )}
 
-                  {panels.includes('comparison') && res.comparison && (
-                    <div className="overflow-x-auto rounded border" style={{ borderColor: 'var(--fs-border)' }}>
-                      <table className="min-w-full divide-y text-xs" style={{ borderColor: 'var(--fs-border)' }}>
-                        <thead className="fs-subtle">
-                          <tr>
-                            <th className="px-3 py-2 text-left">기업 ({formatPeriodLabel(res.comparison.period)})</th>
-                            <th className="px-3 py-2 text-right">매출액</th>
-                            <th className="px-3 py-2 text-right">영업이익률</th>
-                            <th className="px-3 py-2 text-right">부채비율</th>
-                            <th className="px-3 py-2 text-right">ROE</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y" style={{ borderColor: 'var(--fs-border)' }}>
-                          {res.comparison.companies.map((d) => {
-                            const vals = [...d.accounts, ...d.metrics];
-                            const p = res.comparison!.period;
-                            return (
-                              <tr key={d.company.corp_code}>
-                                <td className="px-3 py-2 font-medium">{d.company.corp_name}</td>
-                                <td className="fs-num px-3 py-2 text-right font-mono">
-                                  {formatValue(findValue(vals, 'revenue', p), displayScale)}
-                                </td>
-                                <td className="fs-num px-3 py-2 text-right font-mono">
-                                  {formatValue(findValue(vals, 'operating_margin', p), displayScale)}
-                                </td>
-                                <td className="fs-num px-3 py-2 text-right font-mono">
-                                  {formatValue(findValue(vals, 'debt_ratio', p), displayScale)}
-                                </td>
-                                <td className="fs-num px-3 py-2 text-right font-mono">
-                                  {formatValue(findValue(vals, 'roe', p), displayScale)}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{res.message}</p>
+
+                    {panels.includes('search') && res.search && (
+                      <div className="space-y-2">
+                        <p className="fs-muted text-xs">
+                          전체 {res.search.total}건 중 {res.search.rows.length}건 표시
+                          {res.analysis ? ` · 분석 대상(${res.analysis.corp_codes.join(', ')})` : ''}
+                        </p>
+                        <FinanceTable
+                          rows={res.search.rows}
+                          period={res.search.applied.period}
+                          selectedCodes={selectedCodes}
+                          scale={displayScale}
+                          onToggleSelect={onToggleSelect}
+                          onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                        />
+                      </div>
+                    )}
+
+                    {panels.includes('detail') && res.detail && (
+                      <div className="space-y-3">
+                        <p className="text-sm font-semibold">
+                          {res.detail.company.corp_name} ({res.detail.company.stock_code}) · {res.detail.company.fs_div}/
+                          {res.detail.company.currency}
+                        </p>
+                        <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                          {DETAIL_KEYS.map((dk) => (
+                            <MetricCard
+                              key={dk.key}
+                              label={dk.label}
+                              scale={displayScale}
+                              item={findValue([...res.detail!.accounts, ...res.detail!.metrics], dk.key, 'current')}
+                              onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {panels.includes('comparison') && res.comparison && (
+                      <div className="overflow-x-auto rounded border" style={{ borderColor: 'var(--fs-border)' }}>
+                        <table className="min-w-full divide-y text-xs" style={{ borderColor: 'var(--fs-border)' }}>
+                          <thead className="fs-subtle">
+                            <tr>
+                              <th className="px-3 py-2 text-left">기업 ({formatPeriodLabel(res.comparison.period)})</th>
+                              <th className="px-3 py-2 text-right">매출액</th>
+                              <th className="px-3 py-2 text-right">영업이익률</th>
+                              <th className="px-3 py-2 text-right">부채비율</th>
+                              <th className="px-3 py-2 text-right">ROE</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y" style={{ borderColor: 'var(--fs-border)' }}>
+                            {res.comparison.companies.map((d) => {
+                              const vals = [...d.accounts, ...d.metrics];
+                              const p = res.comparison!.period;
+                              return (
+                                <tr key={d.company.corp_code}>
+                                  <td className="px-3 py-2 font-medium">{d.company.corp_name}</td>
+                                  <td className="fs-num px-3 py-2 text-right font-mono">
+                                    {formatValue(findValue(vals, 'revenue', p), displayScale)}
+                                  </td>
+                                  <td className="fs-num px-3 py-2 text-right font-mono">
+                                    {formatValue(findValue(vals, 'operating_margin', p), displayScale)}
+                                  </td>
+                                  <td className="fs-num px-3 py-2 text-right font-mono">
+                                    {formatValue(findValue(vals, 'debt_ratio', p), displayScale)}
+                                  </td>
+                                  <td className="fs-num px-3 py-2 text-right font-mono">
+                                    {formatValue(findValue(vals, 'roe', p), displayScale)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+
+                    {panels.includes('analysis') && res.analysis && (
+                      <AnalysisPanel
+                        analysis={res.analysis}
+                        scale={displayScale}
+                        onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                      />
+                    )}
+
+                    {/* 하단 추천 후속 질문 + 답변 복사 아이콘 버튼 */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex flex-wrap gap-2">
+                        {res.suggestions.map((s, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => submitQuestion(s)}
+                            className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50"
+                          >
+                            {s}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="답변 복사"
+                        title="답변 복사"
+                        onClick={() => void handleCopyAnswer(item.id, res)}
+                        className="fs-muted inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-slate-100"
+                      >
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+                          {isCopied ? (
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                          ) : (
+                            <>
+                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                            </>
+                          )}
+                        </svg>
+                        <span>{isCopied ? '복사됨' : '복사'}</span>
+                      </button>
                     </div>
-                  )}
-
-                  {panels.includes('analysis') && res.analysis && (
-                    <AnalysisPanel
-                      analysis={res.analysis}
-                      scale={displayScale}
-                      onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                    />
-                  )}
-
-                  {res.suggestions.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {res.suggestions.map((s, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => submitQuestion(s)}
-                          className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-700 hover:bg-blue-50"
-                        >
-                          {s}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </article>
+                  </article>
+                </div>
               );
             })}
           </div>
@@ -480,21 +560,28 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 
           <div ref={chatBottomRef} />
 
-          {/* 메신저형 대화 흐름에 맞춰 질문 입력 폼을 하단에 고정 */}
-          <form onSubmit={handleSubmit} className="fs-card sticky bottom-4 z-20 flex flex-col gap-2 p-4 shadow-lg sm:flex-row">
-            <input
-              type="text"
+          {/* 메신저형 대화 흐름에 맞춰 질문 입력 폼을 하단에 고정하고 길어지면 위로 자동 확장 */}
+          <form onSubmit={handleSubmit} className="fs-card sticky bottom-4 z-20 flex items-end gap-2 p-3 shadow-lg">
+            <textarea
+              ref={textareaRef}
+              rows={1}
               maxLength={1000}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
-              placeholder="예: 최근 3기간 영업이익이 계속 감소한 기업을 찾아줘"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  submitQuestion(question);
+                }
+              }}
+              placeholder="질문을 입력하세요 (Shift+Enter 줄바꿈, Enter 전송)"
               aria-label="AI Agent 질문 입력"
-              className="fs-input flex-1 rounded-md px-3 py-2 text-sm"
+              className="fs-input max-h-40 min-h-[40px] flex-1 resize-none overflow-y-auto rounded-lg px-3 py-2 text-sm leading-5"
             />
             <button
               type="submit"
               disabled={agentApi.state.kind === 'loading' || !question.trim()}
-              className="fs-btn-primary rounded-md px-5 py-2 text-sm font-medium disabled:opacity-50"
+              className="fs-btn-primary shrink-0 rounded-lg px-5 py-2.5 text-sm font-medium disabled:opacity-50"
             >
               {agentApi.state.kind === 'loading' ? '분석 중...' : '질문하기'}
             </button>
@@ -512,5 +599,5 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 }
 
 /**
-- 헤더 높이별 sticky 오프셋 보정 및 라우트 진입 1회 실행을 보장한 영속형 AI Agent 페이지
+ * 헤더 높이별 sticky 오프셋 보정 및 라우트 진입 1회 실행을 보장한 영속형 AI Agent 페이지
  */

@@ -186,6 +186,34 @@ const agentOK = (r: AgentResponse) => {
   if (r.status === 'NEED_CLARIFICATION' || r.status === 'UNSUPPORTED') {
     return present.length === 0 && (r.intent === 'UNSUPPORTED') === (r.status === 'UNSUPPORTED');
   }
+  // v8.0 후속 질문 문맥(last_period, last_search)이 응답의 실제 적용 검색·기간과 일치하는지 검증
+  const ctx = r.context;
+  if (r.search) {
+    const a = r.search.applied;
+    if (ctx.last_period !== undefined && ctx.last_period !== a.period) return false;
+    if (ctx.last_search !== undefined) {
+      const c = ctx.last_search;
+      if (
+        c.query !== a.query ||
+        c.currency !== a.currency ||
+        c.fs_div !== a.fs_div ||
+        !eq(c.filters, a.filters) ||
+        !eq(c.trends, a.trends) ||
+        !eq(c.sort, a.sort)
+      ) {
+        return false;
+      }
+    }
+  } else {
+    if (ctx.last_search !== undefined) return false;
+    if (
+      ctx.last_period !== undefined &&
+      ((r.comparison && ctx.last_period !== r.comparison.period) ||
+        (r.analysis && ctx.last_period !== r.analysis.period))
+    ) {
+      return false;
+    }
+  }
   const primary = { SEARCH: 'search', DETAIL: 'detail', COMPARE: 'comparison', ANALYZE: 'analysis', UNSUPPORTED: null }[
     r.intent
   ];
