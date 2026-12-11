@@ -137,6 +137,47 @@ def detail_change_facts(report_facts):
     )
 
 
+@pytest.mark.parametrize("use_llm", [False, True])
+def test_oldest_detail_groups_compact_values_and_cites_only_selected_period(
+    report_facts, use_llm
+):
+    """전전기 요약은 모델 사용 여부와 관계없이 선택 기의 근거만 표시한다."""
+    detail = report_facts.companies[0]
+    accounts = tuple(
+        replace(point, value=Decimal(44_555_995_000_000), status="OK")
+        if point.key == "revenue" and point.period == "two_back"
+        else point
+        for point in detail.accounts
+    )
+    llm = Mock(spec=LLMClient) if use_llm else None
+    if llm is not None:
+        llm.complete_json.side_effect = lambda messages, _schema, _deadline: _response(
+            _find_fact(messages, "revenue")
+        )
+
+    report = DefaultReportGenerator(llm).generate(
+        AnalysisFacts((replace(detail, accounts=accounts),)),
+        "",
+        "two_back",
+        monotonic() + 10,
+    )
+
+    assert report.mode == ("llm" if use_llm else "fallback")
+    assert "앞선 기간의 자료는 제공되지 않습니다" in report.summary
+    # 요약에는 수치를 반복하지 않고, 카드에서 표시 단위와 근거 기간을 확인한다.
+    assert "44조" not in report.summary
+    growth = next(
+        section for section in report.sections if section.title == "매출과 수익성"
+    )
+    assert "매출액 44조 5,559억 9,500만원" in growth.text
+    assert "mock-00000001-revenue-two_back" in growth.evidence_ids
+    assert all(
+        ref.endswith("-two_back")
+        for section in report.sections
+        for ref in section.evidence_ids
+    )
+
+
 def test_detail_summary_explains_change_and_cites_both_periods(detail_change_facts):
     """대체 모드에서도 금액, 비율, 보합과 지표 간 관계를 근거와 함께 표시한다."""
     report = DefaultReportGenerator(None).generate(
