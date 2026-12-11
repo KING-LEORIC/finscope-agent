@@ -133,6 +133,8 @@ def check_plan(plan, spec, by_stock):
             issues.append(f"plan.companies: {','.join(plan['corp_codes'])}")
         return issues
     wanted = expected_search(spec)
+    if plan["rank_only"] != spec.get("rank_only", False):
+        issues.append("plan.search: rank_only differs")
     actual = plan["search_request"]
     if actual is None:
         return [*issues, "plan.search: request missing"]
