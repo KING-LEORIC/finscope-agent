@@ -392,7 +392,11 @@ class ToolExecutor:
             analysis_res, extra_warnings = self._run_optional_analysis(
                 ctx, facts, question, plan, deadline
             )
-            if analysis_res is None or analysis_res.mode == "unavailable":
+            if (
+                analysis_res is None
+                or analysis_res.mode == "unavailable"
+                or "ANALYSIS_PARTIAL_FAILURE" in analysis_res.warnings
+            ):
                 status = "PARTIAL"
 
         return ToolExecutionResult(
