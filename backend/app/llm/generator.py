@@ -35,6 +35,7 @@ from app.llm.prompts import (
     ANALYSIS_NEUTRAL_TITLE,
     build_analysis_messages,
     build_analysis_schema,
+    build_comparison_overview_schema,
     build_detail_relationship_schema,
 )
 
@@ -220,6 +221,7 @@ class DefaultReportGenerator:
         }
         comparison = result.comparison
         group_sections: tuple[AnalysisSection, ...] = ()
+        is_group_overview = False
         comparison_summary = ""
         missing_comparison_values = False
         detail_facts: tuple[_Fact, ...] = ()
@@ -235,6 +237,7 @@ class DefaultReportGenerator:
             focused = bool(requested) and not full
             # 기본 보고서는 종합 해석만 제공한다. 명시적으로 요청한 경우에만 지표 카드를 만든다.
             keys = _ALL_COMPARISON_KEYS if full else frozenset(requested)
+            is_group_overview = not keys
             # 지표를 지정했을 때는 일부 기업의 값이 비어 있는지도 완료 상태에 반영한다.
             missing_comparison_values = focused and any(
                 point.value is None
@@ -320,7 +323,21 @@ class DefaultReportGenerator:
                 for fact_id, fact in facts.items()
                 if fact in detail_pairs and fact in scoped_facts
             }
-            if relationship_facts:
+            if is_group_overview:
+                schema = build_comparison_overview_schema(
+                    {fact_id: fact.corp_code for fact_id, fact in facts.items()}
+                )
+                prompt_facts = [
+                    {
+                        "fact_id": fact_id,
+                        "corp_code": fact.corp_code,
+                        "period": fact.period,
+                        "topic": fact.key,
+                        "observation": fact.sentence,
+                    }
+                    for fact_id, fact in facts.items()
+                ]
+            elif relationship_facts:
                 schema = build_detail_relationship_schema(relationship_facts)
                 prompt_facts = [
                     {
@@ -343,13 +360,17 @@ class DefaultReportGenerator:
                 prompt_facts,
                 search_total=result.search_total,
                 detail_relationships=bool(relationship_facts),
+                comparison_overview=is_group_overview,
             )
             try:
                 payload = self._llm_client.complete_json(messages, schema, deadline)
                 if monotonic() >= deadline:
                     raise LLMTimeoutError("분석 응답이 요청 기한을 넘겼습니다.")
                 interpretations = {}
-                if relationship_facts:
+                if is_group_overview:
+                    used_facts = _validate_comparison_overview(payload, schema, facts)
+                    summary, sections = comparison_summary, group_sections
+                elif relationship_facts:
                     interpretations = _validate_detail_relationships(
                         payload, schema, relationship_facts, detail_pairs
                     )
@@ -378,8 +399,17 @@ class DefaultReportGenerator:
                     summary = detail_summary
                 elif detail_gaps:
                     sections = (*sections, *detail_gaps)
-                if group_sections:
-                    # 검증된 모델 선택은 카드 순서에만 반영한다. 상단에 본문을 반복하지 않는다.
+                if is_group_overview:
+                    # 기업 카드 순서는 유지하고, 선택된 관찰의 문장과 근거를 함께 교체한다.
+                    selected = {fact.title: fact for fact in used_facts}
+                    sections = tuple(
+                        AnalysisSection(section.title, fact.sentence, fact.evidence_ids)
+                        if (fact := selected.get(section.title)) is not None
+                        else section
+                        for section in group_sections
+                    )
+                elif group_sections:
+                    # 전체·특정 지표 요청에서는 기존 카드와 근거를 그대로 사용한다.
                     priority = {
                         fact.title: index for index, fact in enumerate(used_facts)
                     }
@@ -609,11 +639,16 @@ def _group_comparison_report(
 ) -> tuple[tuple[AnalysisSection, ...], tuple[_Fact, ...]]:
     """선택 기업을 유지하면서 요청 범위만큼의 지표와 원본 근거를 표시한다."""
     rankings = rank_comparison(comparison)
-    overview_facts = () if focused else _group_overview(rankings, comparison.period)
+    overview_facts = (
+        () if focused else _group_overview(rankings, comparison.period, expanded=not keys)
+    )
     # 프론트가 섹션별로 카드를 그리므로 기업별 해석과 지표별 비교를 각각 섹션으로 전달한다.
     sections = []
     if not focused:
-        overview_by_code = {fact.corp_code: fact for fact in overview_facts}
+        overview_by_code: dict[str, _Fact] = {}
+        # 대체 응답에는 기업별로 서버 우선순위가 가장 높은 사실 하나를 표시한다.
+        for fact in overview_facts:
+            overview_by_code.setdefault(fact.corp_code, fact)
         for detail in sorted(
             comparison.companies, key=lambda item: item.company.corp_code
         ):
@@ -667,14 +702,13 @@ def _group_comparison_report(
                         f"{_LABELS[key]} · {body}",
                     )
                 )
-    # 모델은 순서만 바꿀 수 있다. 카드의 기업·지표·근거는 서버가 확정한다.
     return tuple(sections), (*overview_facts, *metric_facts, *differences)
 
 
 def _group_overview(
-    rankings: dict[Key, tuple[RankedValue, ...]], period: Period
+    rankings: dict[Key, tuple[RankedValue, ...]], period: Period, *, expanded: bool
 ) -> tuple[_Fact, ...]:
-    """기업별로 한 가지 관찰을 골라, 주장에 사용한 원본 행만 연결한다."""
+    """기업별 비교 사실과 원본 근거를 기존 우선순위에 따라 구성한다."""
     keys = (
         *_PEER_COMPARISON_KEYS,
         "revenue_growth",
@@ -692,40 +726,46 @@ def _group_overview(
         cash_observation = _cash_flow_observation(
             rows["operating_income"], rows["operating_cash_flow"]
         )
+        observations = []
         if cash_observation:
-            text = cash_observation
-            representative = "operating_income"
-            sources = (rows["operating_income"], rows["operating_cash_flow"])
-        else:
-            observation = _peer_observation(rows, rankings)
-            if observation is None:
-                continue
-            text, cited_keys = observation
-            representative = cited_keys[0]
-            # 중앙값은 나머지 기업들, 비교 차이는 해당 기업까지 포함한 원값으로 뒷받침한다.
-            # 성장률은 해당 기업의 전기 대비 변화만 사용한다.
+            observations.append((cash_observation, ("operating_income", "operating_cash_flow")))
+        if expanded or not observations:
+            observations.extend(_peer_observations(rows, rankings, expanded=expanded))
+        for text, cited_keys in observations if expanded else observations[:1]:
+            # 중앙값 비교에는 대상과 다른 기업들이, 기업 자체의 변화에는 해당 기업만 근거가 된다.
+            local_keys = ("operating_income", "operating_cash_flow", "revenue_growth")
             sources = tuple(
                 row
                 for key in cited_keys
-                for row in ((rows[key],) if key == "revenue_growth" else rankings[key])
+                for row in ((rows[key],) if key in local_keys else rankings[key])
             )
-        evidence = tuple(
-            dict.fromkeys(ref for row in sources for ref in row.point.evidence_ids)
-        )
-        name = _company_label(company)
-        facts.append(
-            _Fact(
-                company.corp_code,
-                period,
-                representative,
-                text,
-                None,
-                evidence,
-                f"종합 해석 · {name}",
-                f"{name} · {_PERIOD_NAMES[period]} · {text}",
+            if expanded and not _consistent_observation_periods(sources):
+                continue
+            evidence = tuple(dict.fromkeys(ref for row in sources for ref in row.point.evidence_ids))
+            name = _company_label(company)
+            facts.append(
+                _Fact(
+                    company.corp_code,
+                    period,
+                    cited_keys[0],
+                    text,
+                    None,
+                    evidence,
+                    f"종합 해석 · {name}",
+                    f"{name} · {_PERIOD_NAMES[period]} · {text}",
+                )
             )
-        )
     return tuple(facts)
+
+
+def _consistent_observation_periods(sources: tuple[RankedValue, ...]) -> bool:
+    """한 기업 안에서 지표의 기수를 맞춘다. 기업마다 기수 번호는 다를 수 있다."""
+    terms: dict[str, int | str] = {}
+    for row in sources:
+        term = normalize_period_label(row.point.period_label)
+        if term is None or term != terms.setdefault(row.company.corp_code, term):
+            return False
+    return True
 
 
 def _cash_flow_observation(income: RankedValue, cash: RankedValue) -> str | None:
@@ -751,10 +791,12 @@ def _cash_flow_observation(income: RankedValue, cash: RankedValue) -> str | None
     return f"영업손익과 영업활동현금흐름이 {difference} 벌어져, 장부상 영업적자에도 영업에서 현금이 순유입됐습니다."
 
 
-def _peer_observation(
+def _peer_observations(
     rows: dict[Key, RankedValue],
     rankings: dict[Key, tuple[RankedValue, ...]],
-) -> tuple[str, tuple[Key, ...]] | None:
+    *,
+    expanded: bool,
+) -> Iterator[tuple[str, tuple[Key, ...]]]:
     """다른 선택 기업을 기준으로 규모·마진·성장·재무구조의 관계를 설명한다."""
     with localcontext(_REPORT_CALCULATION):
         gaps = {
@@ -764,41 +806,83 @@ def _peer_observation(
     sales, margin = gaps["revenue"], gaps["operating_margin"]
     if sales is not None and margin is not None:
         if sales < 0 < margin:
-            return (
+            yield (
                 f"매출 규모는 나머지 비교 기업의 중앙값보다 작지만 영업이익률은 {_gap_percent(margin)} 높아, 매출에서 영업이익으로 남긴 비중은 더 큽니다.",
                 ("revenue", "operating_margin"),
             )
-        if margin < 0 < sales:
-            return (
+        elif margin < 0 < sales:
+            yield (
                 f"매출 규모는 나머지 비교 기업의 중앙값보다 크지만 영업이익률은 {_gap_percent(margin)} 낮아, 큰 매출에도 매출당 영업 수익성은 상대적으로 낮았습니다.",
                 ("revenue", "operating_margin"),
             )
 
     debt, liquidity = gaps["debt_ratio"], gaps["current_ratio"]
     if debt is not None and liquidity is not None and debt < 0 < liquidity:
-        return (
+        yield (
             f"나머지 비교 기업의 중앙값보다 부채비율은 {_gap_percent(debt)} 낮고 유동비율은 {_gap_percent(liquidity)} 높아, 자본 대비 부채 부담이 낮고 단기부채 대비 유동자산 비중은 높습니다.",
             ("debt_ratio", "current_ratio"),
         )
 
     growth = rows["revenue_growth"].value
     if growth is not None and margin is not None and growth < 0 and margin < 0:
-        return (
+        yield (
             f"직전 기보다 매출이 {_gap_percent(growth, unit='%')} 줄어 외형이 축소된 가운데, 매출에서 영업이익으로 남긴 비중도 나머지 비교 기업의 중앙값을 {_gap_percent(margin)} 밑돌았습니다.",
             ("revenue_growth", "operating_margin"),
         )
     if sales is not None and margin is not None:
         if sales > 0 and margin > 0:
-            return (
+            yield (
                 f"매출 규모가 나머지 비교 기업의 중앙값을 웃돌고 영업이익률도 {_gap_percent(margin)} 높아, 상대적으로 큰 매출에서 이익으로 남긴 비중도 컸습니다.",
                 ("revenue", "operating_margin"),
             )
-        if sales < 0 and margin < 0:
-            return (
+        elif sales < 0 and margin < 0:
+            yield (
                 f"매출 규모가 나머지 비교 기업의 중앙값을 밑돌고 영업이익률도 {_gap_percent(margin)} 낮아, 매출 규모와 매출당 수익성이 함께 낮았습니다.",
                 ("revenue", "operating_margin"),
             )
-    return None
+    if not expanded:
+        return
+
+    if debt is not None and liquidity is not None:
+        if liquidity < 0 < debt:
+            yield (
+                f"나머지 비교 기업의 중앙값보다 부채비율은 {_gap_percent(debt)} 높고 유동비율은 {_gap_percent(liquidity)} 낮아, 자본 대비 부채 부담은 더 크고 단기부채 대비 유동자산 비중은 더 낮습니다.",
+                ("debt_ratio", "current_ratio"),
+            )
+        elif debt > 0 and liquidity > 0:
+            yield (
+                f"나머지 비교 기업의 중앙값보다 부채비율은 {_gap_percent(debt)} 높지만 유동비율도 {_gap_percent(liquidity)} 높아, 상대적으로 높은 부채 부담과 높은 단기 유동성이 함께 나타납니다.",
+                ("debt_ratio", "current_ratio"),
+            )
+        elif debt < 0 and liquidity < 0:
+            yield (
+                f"나머지 비교 기업의 중앙값보다 부채비율은 {_gap_percent(debt)} 낮지만 유동비율도 {_gap_percent(liquidity)} 낮아, 자본 대비 부채 부담이 낮아도 단기부채 대비 유동자산 비중은 낮습니다.",
+                ("debt_ratio", "current_ratio"),
+            )
+    if growth is not None and growth > 0 and margin is not None:
+        if margin < 0:
+            yield (
+                f"직전 기보다 매출은 {_gap_percent(growth, unit='%')} 늘었지만, 영업이익률은 나머지 비교 기업의 중앙값을 {_gap_percent(margin)} 밑돌았습니다.",
+                ("revenue_growth", "operating_margin"),
+            )
+        elif margin > 0:
+            yield (
+                f"직전 기보다 매출이 {_gap_percent(growth, unit='%')} 늘었고, 영업이익률도 나머지 비교 기업의 중앙값을 {_gap_percent(margin)} 웃돌았습니다.",
+                ("revenue_growth", "operating_margin"),
+            )
+    if sales is not None and margin is not None and (sales == 0 or margin == 0):
+        sales_position = "같고" if sales == 0 else "크고" if sales > 0 else "작고"
+        margin_position = (
+            "같습니다"
+            if margin == 0
+            else f"{_gap_percent(margin)} 높습니다"
+            if margin > 0
+            else f"{_gap_percent(margin)} 낮습니다"
+        )
+        yield (
+            f"나머지 비교 기업의 중앙값과 비교하면 매출 규모는 {sales_position}, 영업이익률은 {margin_position}.",
+            ("revenue", "operating_margin"),
+        )
 
 
 def _gap_to_peers(
@@ -1020,6 +1104,23 @@ def _validate_output_schema(payload: dict[str, Any], schema: dict[str, Any]) -> 
         Draft202012Validator(schema).validate(payload)
     except ValidationError:
         raise LLMInvalidOutputError("분석 응답 구조가 올바르지 않습니다.") from None
+
+
+def _validate_comparison_overview(
+    payload: dict[str, Any], schema: dict[str, Any], facts: dict[str, _Fact]
+) -> tuple[_Fact, ...]:
+    """현재 비교에서 근거가 있는 기업의 해석을 하나씩 검증한다."""
+    _validate_output_schema(payload, schema)
+    by_company: dict[str, _Fact] = {}
+    for selection in payload["selections"]:
+        code = selection["corp_code"]
+        fact = facts[selection["fact_id"]]
+        if code != fact.corp_code or code in by_company:
+            raise LLMInvalidOutputError("비교 응답의 기업과 참조한 사실이 일치하지 않습니다.")
+        by_company[code] = fact
+    if by_company.keys() != {fact.corp_code for fact in facts.values()}:
+        raise LLMInvalidOutputError("비교 응답에 근거가 있는 기업의 해석이 누락되었습니다.")
+    return tuple(by_company.values())
 
 
 def _validate_detail_relationships(
