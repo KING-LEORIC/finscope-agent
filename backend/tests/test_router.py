@@ -939,6 +939,71 @@ def test_compare_keeps_connectors_between_requested_metrics(router_repo, empty_c
     assert result.corp_codes == ("00126380", "00164779")
 
 
+@pytest.mark.parametrize(
+    ("question", "state", "trend", "page_size"),
+    [
+        ("최근 4기 연속 매출이 하락한 기업을 추려 줘", "NEED_CLARIFICATION", None, None),
+        ("전기부터 당기까지 연속 매출이 감소한 기업을 검색해 줘", "NEED_CLARIFICATION", None, None),
+        ("최근 3개 기수 동안 영업이익이 계속 하락한 곳을 찾아 줘", "READY", "operating_income", 20),
+        ("전전기부터 당기까지 매출액이 계속 줄어든 곳만 골라줘", "READY", "revenue", 20),
+        ("최근 3개 기수 동안 영업이익이 계속 하락한 기업 중 매출액 상위 5개", "READY", "operating_income", 5),
+    ],
+)
+def test_trend_window_keeps_period_and_result_count_separate(
+    router_repo, empty_ctx, question, state, trend, page_size
+):
+    """기수와 결과 건수를 구분하고 지원하지 않는 기간으로 조회하지 않는다."""
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert result.state == state
+    if trend is None:
+        assert result.search_request is None
+        return
+    request = result.search_request
+    assert request is not None
+    assert request["period"] == "current"
+    assert request["page_size"] == page_size
+    assert request["trends"] == [{"key": trend, "direction": "decreasing"}]
+
+
+@pytest.mark.parametrize(
+    ("question", "intent", "period", "codes"),
+    [
+        ("현대차의 전기 매출액 수치만 알려 줘", "DETAIL", "previous", ("00164742",)),
+        ("종목코드 051910의 당기 유동비율 수치는 얼마야", "DETAIL", "current", ("00356361",)),
+        ("삼성전자 전전기 매출액을 근거와 함께 분석해 줘", "ANALYZE", "two_back", ("00126380",)),
+        (
+            "삼전과 현대차증권의 전기 자산총계 차이를 비교해 줘",
+            "COMPARE",
+            "previous",
+            ("00126380", "00158064"),
+        ),
+    ],
+)
+def test_company_questions_keep_legal_names_and_requested_period(
+    resolution_repo, empty_ctx, question, intent, period, codes
+):
+    """지표와 근거를 요청하는 표현, 소유격 조사와 기간을 기업명에서 분리한다."""
+    result = plan(question, empty_ctx, _deadline(), repository=resolution_repo)
+
+    assert (result.state, result.intent, result.period) == ("READY", intent, period)
+    assert result.corp_codes == codes
+    assert result.needs_analysis
+
+
+def test_company_name_does_not_set_previous_period(router_details, empty_ctx):
+    """삼성전기의 이름과 별도로 명시한 전기 기간을 구별한다."""
+    detail = _make_detail("00126377", "009150", "삼성전기")
+    repo = FakeRepository([*router_details, detail], {})
+
+    implicit = plan("삼성전기 현금흐름 괜찮아?", empty_ctx, _deadline(), repository=repo)
+    explicit = plan("삼성전기의 전기 ROE는?", empty_ctx, _deadline(), repository=repo)
+
+    assert implicit.corp_codes == explicit.corp_codes == ("00126377",)
+    assert implicit.period == "current"
+    assert explicit.period == "previous"
+
+
 def test_group_name_requires_confirmation_but_code_resolves(empty_ctx):
     """같은 접두어를 공유하는 그룹명은 후보를 안내하고 입력한 종목코드는 확정한다."""
     holding = _make_detail("00134593", "034730", "SK")
