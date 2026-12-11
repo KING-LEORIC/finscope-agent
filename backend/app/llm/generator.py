@@ -59,19 +59,26 @@ _QUERY_KEYS.update(
     {
         "매출": "revenue",
         "순이익": "net_income",
+        "순이익율": "net_margin",
+        "영업이익율": "operating_margin",
         "매출성장률": "revenue_growth",
         "영업현금흐름": "operating_cash_flow",
     }
 )
 # 긴 항목명을 먼저 매칭해 영업이익률을 영업이익으로도 읽는 일을 막는다.
 _KEY_PATTERN = re.compile(
-    "|".join(re.escape(label) for label in sorted(_QUERY_KEYS, key=len, reverse=True))
+    "|".join(
+        # '당기 순이익률'은 기간이 붙은 비율이다. 순이익 금액으로 범위를 바꾸지 않는다.
+        re.escape(label) + (r"(?![률율])" if label == "당기순이익" else "")
+        for label in sorted(_QUERY_KEYS, key=len, reverse=True)
+    )
 )
 _TREND_CUES = (
     "추세",
     "전전기부터",
     "세 기간",
     "3기간",
+    "최근 3개년",
     "증가했",
     "감소했",
     "늘었",
@@ -188,16 +195,25 @@ class DefaultReportGenerator:
         comparison = result.comparison
         group_sections: tuple[AnalysisSection, ...] = ()
         comparison_summary = ""
+        missing_comparison_values = False
         detail_changes: tuple[_Fact, ...] = ()
         detail_gaps: tuple[AnalysisSection, ...] = ()
         requested = _requested_keys(question)
         wants_trend = _asks_for_trend(question.casefold())
+        wants_period_change = bool(re.search(r"(?:지난해|전년)\s*대비.*변화", question))
         # 기간 추세는 기존 시계열 경로로 처리한다. 같은 기간의 기업 비교는 카드 범위만 바꾼다.
         if comparison is not None and comparison.period == period and not wants_trend:
             full = bool(_ALL_COMPARISON_REQUEST.search(question))
             focused = bool(requested) and not full
             # 기본 보고서는 종합 해석만 제공한다. 명시적으로 요청한 경우에만 지표 카드를 만든다.
             keys = _ALL_COMPARISON_KEYS if full else frozenset(requested)
+            # 지표를 지정했을 때는 일부 기업의 값이 비어 있는지도 완료 상태에 반영한다.
+            missing_comparison_values = focused and any(
+                point.value is None
+                for detail in comparison.companies
+                for point in (*detail.accounts, *detail.metrics)
+                if point.key in keys and point.period == period
+            )
             differences = (
                 tuple(
                     fact
@@ -227,20 +243,27 @@ class DefaultReportGenerator:
                 and result.search_total is None
                 and len(result.companies) == 1
                 and prior is not None
-                and not requested
+                and (not requested or wants_period_change)
                 and not wants_trend
                 and not _SINGLE_PERIOD_ONLY.search(question)
             ):
                 detail_changes, detail_gaps = _detail_change_facts(
-                    result.companies[0], prior, period
+                    result.companies[0], prior, period, requested
                 )
-            source_facts = detail_changes or tuple(_collect_facts(result, period))
+            # 두 기간 근거가 없으면 당기 숫자로만 바꾸어 요청을 완료하지 않는다.
+            source_facts = (
+                detail_changes
+                if wants_period_change and comparison is None and len(result.companies) == 1
+                else detail_changes or tuple(_collect_facts(result, period))
+            )
         facts = {f"F{index}": fact for index, fact in enumerate(source_facts, 1)}
         warnings = dict.fromkeys(
             warning for detail in result.companies for warning in detail.warnings
         )
         if result.comparison is not None and result.comparison.period == period:
             warnings.update(dict.fromkeys(result.comparison.warnings))
+        if missing_comparison_values:
+            warnings["ANALYSIS_PARTIAL_FAILURE"] = None
         # 비교 사실은 카드를 만들기 전에 이미 요청한 항목으로 제한했다.
         scoped_facts = (
             source_facts if group_sections else _question_facts(source_facts, question)
@@ -346,7 +369,7 @@ class DefaultReportGenerator:
 
 
 def _detail_change_facts(
-    detail: DetailResult, prior: Period, period: Period
+    detail: DetailResult, prior: Period, period: Period, requested: set[Key]
 ) -> tuple[tuple[_Fact, ...], tuple[AnalysisSection, ...]]:
     """검증된 두 기간에서 기업 상세가 해석할 수 있는 항목을 구성한다."""
     values = {
@@ -354,7 +377,8 @@ def _detail_change_facts(
     }
     facts = []
     gaps = []
-    for title, keys in _DETAIL_CHANGE_GROUPS:
+    groups = tuple((_LABELS[key], (key,)) for key in sorted(requested)) if requested else _DETAIL_CHANGE_GROUPS
+    for title, keys in groups:
         changes = []
         unavailable = []
         for key in keys:
@@ -375,7 +399,7 @@ def _detail_change_facts(
         sentences = [_metric_change_sentence(change) for change in changes]
         if unavailable:
             sentences.append(limitation)
-        else:
+        elif len(changes) == 2:
             sentences.append(_change_relationship(*changes))
         # 한 문장의 비교 근거에는 사용한 지표의 이전 기와 선택 기 원본을 모두 포함한다.
         evidence = tuple(
