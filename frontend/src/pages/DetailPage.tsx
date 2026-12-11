@@ -221,8 +221,8 @@ export function DetailPage() {
 
               {/* 금액과 비율(%) 축 분리 추이 차트 */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <TrendChart title="주요 손익 추이" unit={d.company.currency} items={amountSeries} />
-                <TrendChart title="주요 수익성 비율 추이" unit="%" items={ratioSeries} />
+                <TrendChart title="주요 손익 추이" unit={d.company.currency} items={amountSeries} scale={displayScale} />
+                <TrendChart title="주요 수익성 비율 추이" unit="%" items={ratioSeries} scale={displayScale} />
               </div>
 
               {/* 3기간 전체 재무제표 요약 표 */}
