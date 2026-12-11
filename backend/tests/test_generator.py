@@ -708,18 +708,21 @@ def test_group_comparison_covers_every_company_and_item_in_both_modes(
     reversed_fallback = generate(list(reversed(companies)), None)
     assert fallback.sections == reversed_fallback.sections
 
-    # 모델이 마지막 기업을 강조해도 카드의 순서만 바뀌고 본문·근거·항목이 유지된다.
+    # 기본 요약은 기업별 선택을 검증한다. 전체 요청은 기존 모델 응답 형식을 사용한다.
     llm = Mock(spec=LLMClient)
 
     def highlight_last(messages, _schema, _deadline):
         facts = json.loads(messages[1]["content"])["facts"]
-        return _response(facts[-1])
+        if expected_count:
+            return _response(facts[-1])
+        return _comparison_selections(facts)
 
     llm.complete_json.side_effect = highlight_last
     modeled = generate(list(reversed(companies)), llm)
     assert (fallback.mode, modeled.mode) == ("fallback", "llm")
     assert set(fallback.sections) == set(modeled.sections)
-    assert modeled.sections[0].title.endswith("(00000005)")
+    expected_first = "00000005" if expected_count else "00000001"
+    assert modeled.sections[0].title.endswith(f"({expected_first})")
     assert fallback.summary == modeled.summary
     assert "00000005" not in modeled.summary
     if expected_count:
@@ -762,6 +765,130 @@ def test_group_comparison_covers_every_company_and_item_in_both_modes(
         set(section.evidence_ids) == expected_refs
         for section in (company_sections[0], company_sections[-1])
     )
+
+
+def _comparison_selections(facts, *, topic_by_company=None):
+    """기본 사실을 하나씩 고르되 테스트가 지정한 기업은 다른 관찰을 선택한다."""
+    choices = {}
+    topic_by_company = topic_by_company or {}
+    for fact in facts:
+        code = fact["corp_code"]
+        selection = {"corp_code": code, "fact_id": fact["fact_id"]}
+        choices.setdefault(code, selection)
+        if fact["topic"] == topic_by_company.get(code):
+            choices[code] = selection
+    return {"selections": list(choices.values())}
+
+
+@pytest.fixture
+def comparison_interpretation_facts(report_facts):
+    """세 기업의 규모·마진·현금흐름에 구분 가능한 근거를 부여한다."""
+    original = report_facts.companies[0]
+    values_by_company = (
+        {"revenue": 300, "operating_margin": 5, "operating_income": 20, "operating_cash_flow": -10},
+        {"revenue": 100, "operating_margin": 15, "operating_income": 15, "operating_cash_flow": 10},
+        {"revenue": 200, "operating_margin": 10, "operating_income": 20, "operating_cash_flow": 11},
+    )
+    def point_with_evidence(point, values, code):
+        if point.period != "current" or point.key not in values:
+            return point
+        return replace(
+            point,
+            value=Decimal(values[point.key]),
+            status="OK",
+            period_label="제 57 기",
+            evidence_ids=(f"{code}-{point.key}",),
+        )
+
+    companies = {}
+    for number, values in enumerate(values_by_company, start=1):
+        code = f"{number:08d}"
+        companies[code] = replace(
+            original,
+            company=replace(original.company, corp_code=code),
+            accounts=tuple(point_with_evidence(point, values, code) for point in original.accounts),
+            metrics=tuple(point_with_evidence(point, values, code) for point in original.metrics),
+        )
+    return companies
+
+
+@pytest.mark.parametrize("change", [None, "wrong_company", "omitted", "duplicate", "unknown_fact", "extra_text"])
+def test_basic_comparison_applies_verified_selection_or_falls_back(comparison_interpretation_facts, change):
+    """기업별 선택은 본문과 근거를 함께 바꾸며 범위를 어기면 대체 응답을 사용한다."""
+    companies = comparison_interpretation_facts
+    comparison = compare_financials(
+        {"corp_codes": list(companies), "period": "current"}, companies.__getitem__
+    )
+    data = AnalysisFacts(comparison.companies, comparison)
+    question = "선택 기업의 차이를 분석해줘"
+    llm = Mock(spec=LLMClient)
+
+    def complete(messages, _schema, _deadline):
+        facts = json.loads(messages[1]["content"])["facts"]
+        payload = _comparison_selections(facts, topic_by_company={"00000001": "revenue"})
+        selections = payload["selections"]
+        assert len(selections) == 3
+        if change == "wrong_company":
+            selections[0]["fact_id"], selections[1]["fact_id"] = (
+                selections[1]["fact_id"], selections[0]["fact_id"]
+            )
+        elif change == "omitted":
+            selections.pop()
+        elif change == "duplicate":
+            selections.append(dict(selections[0]))
+        elif change == "unknown_fact":
+            selections[0]["fact_id"] = "F999"
+        elif change == "extra_text":
+            selections[0]["text"] = "실적 차이는 원자재 가격 때문입니다."
+        return payload
+
+    llm.complete_json.side_effect = complete
+    report = DefaultReportGenerator(llm).generate(data, question, "current", monotonic() + 10)
+    fallback = DefaultReportGenerator(None).generate(data, question, "current", monotonic() + 10)
+    assert len(report.sections) == len(companies)
+    assert [item.title for item in report.sections] == [item.title for item in fallback.sections]
+    assert "장부상 영업흑자에도 영업에서 현금이 순유출" in fallback.sections[0].text
+    if change is not None:
+        assert report == fallback
+        assert "LLM_FALLBACK" in report.warnings
+    else:
+        assert report.mode == "llm"
+        assert "중앙값보다 크지만 영업이익률은" in report.sections[0].text
+        assert set(report.sections[0].evidence_ids) == {
+            f"{code}-{key}" for code in companies for key in ("revenue", "operating_margin")
+        }
+
+
+def test_basic_comparison_keeps_company_without_comparable_evidence(comparison_interpretation_facts):
+    """비교할 수 없는 기업은 모델에 넘기지 않고 사유를 표시한다."""
+    companies = comparison_interpretation_facts
+    last = companies["00000003"]
+
+    def missing(point):
+        return replace(point, value=None, evidence_ids=(), status="MISSING_AMOUNT")
+
+    companies["00000003"] = replace(
+        last, accounts=tuple(map(missing, last.accounts)), metrics=tuple(map(missing, last.metrics))
+    )
+    comparison = compare_financials(
+        {"corp_codes": list(companies), "period": "current"}, companies.__getitem__
+    )
+    llm = Mock(spec=LLMClient)
+
+    def complete(messages, _schema, _deadline):
+        facts = json.loads(messages[1]["content"])["facts"]
+        assert all(fact["corp_code"] != "00000003" for fact in facts)
+        return _comparison_selections(facts)
+
+    llm.complete_json.side_effect = complete
+    report = DefaultReportGenerator(llm).generate(
+        AnalysisFacts(comparison.companies, comparison), "", "current", monotonic() + 10
+    )
+    assert report.mode == "llm"
+    last_section = report.sections[-1]
+    assert last_section.title.endswith("(00000003)")
+    assert "비교 근거가 부족" in last_section.text
+    assert not last_section.evidence_ids
 
 
 def test_group_comparison_reports_ties_and_missing_values(report_facts):
