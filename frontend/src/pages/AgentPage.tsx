@@ -73,8 +73,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [activeSessionId, setLocalActiveSessionId] = useState<string | null>(() => {
     if (pendingQuestion || locState?.newChat) return null;
     if (locState?.selectSessionId) return locState.selectSessionId;
-    // 활성 ID가 없으면 새 대화 상태다. 최근 방은 기록에서 직접 다시 선택할 수 있다.
-    return getActiveSessionId();
+    return getActiveSessionId() ?? loadSessions()[0]?.id ?? null;
   });
   const [historyOpen, setHistoryOpen] = useState(true);
   const [question, setQuestion] = useState('');
@@ -82,6 +81,8 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
 
   const handledNavKeyRef = useRef<string | null>(null);
+  // 새 질문·답변 추가 시 최신 대화(하단)로 자동 스크롤하기 위한 앵커 참조
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
   const pendingRequestRef = useRef<{
     question: string;
     sessionId: string | null;
@@ -92,6 +93,11 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
   const history: ChatEntry[] = activeSession?.entries ?? [];
+
+  // 대화가 추가되거나 로딩이 시작될 때 최신 질문·답변이 있는 하단으로 부드럽게 스크롤
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [history.length, agentApi.state.kind]);
   const context: Context = activeSession?.context ?? { corp_codes: selectedCodes.slice(0, 5), last_intent: null };
 
   useEffect(() => {
@@ -101,18 +107,10 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
     });
   }, []);
 
-  const activateSession = useCallback((sessionId: string | null) => {
-    // 방을 바꾸면 이전 방의 지연 응답이 현재 화면과 문맥을 덮어쓰지 않게 요청을 취소한다.
-    pendingRequestRef.current = null;
-    agentApi.reset();
-    setActiveSessionId(sessionId);
-    setLocalActiveSessionId(sessionId);
-  }, [agentApi.reset]);
-
   const submitQuestion = useCallback(
     (rawQuestion: string, options?: { forceNew?: boolean }) => {
       const trimmed = rawQuestion.trim();
-      if (!trimmed || (!options?.forceNew && agentApi.state.kind === 'loading')) return;
+      if (!trimmed || agentApi.state.kind === 'loading') return;
 
       const useNew = options?.forceNew || !activeSessionId;
       const reqContext: Context = useNew
@@ -133,14 +131,16 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   // 시안 E 사이드바의 '새 채팅'·세션 선택 또는 탐색 화면 질문 전달 처리
   useEffect(() => {
     if (locState?.newChat) {
-      activateSession(null);
+      setActiveSessionId(null);
+      setLocalActiveSessionId(null);
       setQuestion('');
       navigate(location.pathname, { replace: true, state: null });
       return;
     }
 
     if (locState?.selectSessionId) {
-      activateSession(locState.selectSessionId);
+      setActiveSessionId(locState.selectSessionId);
+      setLocalActiveSessionId(locState.selectSessionId);
       navigate(location.pathname, { replace: true, state: null });
       return;
     }
@@ -155,7 +155,6 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
       return () => window.clearTimeout(timer);
     }
   }, [
-    activateSession,
     locState?.newChat,
     locState?.selectSessionId,
     location.key,
@@ -194,12 +193,14 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   }, [agentApi.state]);
 
   const handleStartNewChat = () => {
-    activateSession(null);
+    setActiveSessionId(null);
+    setLocalActiveSessionId(null);
     setQuestion('');
   };
 
   const handleSelectSession = (sessionId: string) => {
-    if (sessionId !== activeSessionId) activateSession(sessionId);
+    setActiveSessionId(sessionId);
+    setLocalActiveSessionId(sessionId);
   };
 
   const handleDeleteSession = (e: React.MouseEvent, sessionId: string) => {
@@ -320,38 +321,8 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
           </aside>
         )}
 
-        <div className="min-w-0 space-y-6">
-          <form onSubmit={handleSubmit} className="fs-card flex flex-col gap-2 p-4 sm:flex-row">
-            <input
-              type="text"
-              maxLength={1000}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder="예: 최근 3기간 영업이익이 계속 감소한 기업을 찾아줘"
-              aria-label="AI Agent 질문 입력"
-              className="fs-input flex-1 rounded-md px-3 py-2 text-sm"
-            />
-            <button
-              type="submit"
-              disabled={agentApi.state.kind === 'loading' || !question.trim()}
-              className="fs-btn-primary rounded-md px-5 py-2 text-sm font-medium disabled:opacity-50"
-            >
-              {agentApi.state.kind === 'loading' ? '분석 중...' : '질문하기'}
-            </button>
-          </form>
-
-          {agentApi.state.kind === 'loading' && (
-            <div role="status" className="fs-card p-6 text-center text-sm text-slate-600">
-              AI Agent가 재무 데이터를 분석하고 있습니다...
-            </div>
-          )}
-
-          {agentApi.state.kind === 'error' && (
-            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
-              요청 오류: {agentApi.state.message}
-            </div>
-          )}
-
+        {/* 대화 타임라인(위: 과거 → 아래: 최신 질문·답변)과 하단 고정 질문 입력창 배치 */}
+        <div className="flex min-w-0 flex-col space-y-6">
           {history.length === 0 && agentApi.state.kind !== 'loading' && (
             <div className="fs-card fs-muted p-8 text-center text-sm">
               새 대화를 시작할 준비가 되었습니다. 기업 검색, 상세 조회, 비교나 수익성 분석을 질문해 보세요.
@@ -493,6 +464,41 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
               );
             })}
           </div>
+
+          {/* 진행 중인 최신 요청 상태(로딩·오류)를 최신 대화 바로 아래에 표시 */}
+          {agentApi.state.kind === 'loading' && (
+            <div role="status" className="fs-card p-6 text-center text-sm text-slate-600">
+              AI Agent가 재무 데이터를 분석하고 있습니다...
+            </div>
+          )}
+
+          {agentApi.state.kind === 'error' && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+              요청 오류: {agentApi.state.message}
+            </div>
+          )}
+
+          <div ref={chatBottomRef} />
+
+          {/* 메신저형 대화 흐름에 맞춰 질문 입력 폼을 하단에 고정 */}
+          <form onSubmit={handleSubmit} className="fs-card sticky bottom-4 z-20 flex flex-col gap-2 p-4 shadow-lg sm:flex-row">
+            <input
+              type="text"
+              maxLength={1000}
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              placeholder="예: 최근 3기간 영업이익이 계속 감소한 기업을 찾아줘"
+              aria-label="AI Agent 질문 입력"
+              className="fs-input flex-1 rounded-md px-3 py-2 text-sm"
+            />
+            <button
+              type="submit"
+              disabled={agentApi.state.kind === 'loading' || !question.trim()}
+              className="fs-btn-primary rounded-md px-5 py-2 text-sm font-medium disabled:opacity-50"
+            >
+              {agentApi.state.kind === 'loading' ? '분석 중...' : '질문하기'}
+            </button>
+          </form>
         </div>
       </div>
 
