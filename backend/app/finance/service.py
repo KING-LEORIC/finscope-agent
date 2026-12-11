@@ -30,14 +30,14 @@ class FinanceService:
         """기업의 계정 27개, 지표 18개, 시계열 15개를 반환한다."""
         return build_detail(self._repository.get_accounts(corp_code))
 
-    def screen(self, request: SearchRequest) -> SearchResult:
+    def screen(self, request: SearchRequest, *, rank_only: bool = False) -> SearchResult:
         """기동 시 주입된 인덱스 또는 최초 요청에서 만든 인덱스로 기업을 검색한다."""
         # 초기화 요청이 겹쳐도 스냅샷을 한 번만 생성하며 검색 자체는 잠금 밖에서 수행한다.
         with self._index_lock:
             if self._screen_index is None:
                 self._screen_index = build_index(self._repository)
             index = self._screen_index
-        return search(index, request)
+        return search(index, request, rank_only=rank_only)
 
     def compare(self, request: CompareRequest) -> CompareResult:
         """기업 상세 조회를 재사용해 동일 기준 기업들의 재무 차이를 반환한다."""
