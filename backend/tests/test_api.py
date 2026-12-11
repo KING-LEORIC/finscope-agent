@@ -182,6 +182,39 @@ def test_agent_and_500_internal_error_handling(client: TestClient) -> None:
         ).status_code
         == 422
     )
+    valid_search = {
+        "query": "",
+        "currency": "KRW",
+        "fs_div": None,
+        "filters": [],
+        "trends": [],
+        "sort": {"key": "revenue", "direction": "desc"},
+    }
+    for bad_ctx in (
+        {"corp_codes": [], "last_intent": "SEARCH", "last_period": None},
+        {"corp_codes": [], "last_intent": "SEARCH", "last_period": "current", "last_search": None},
+        {"corp_codes": [], "last_intent": "SEARCH", "last_search": valid_search},
+        {
+            "corp_codes": [],
+            "last_intent": "SEARCH",
+            "last_period": "current",
+            "last_search": {**valid_search, "page": 1},
+        },
+    ):
+        res_422 = client.post(
+            "/api/v1/agent/query", json={"question": "테스트", "context": bad_ctx}
+        )
+        assert res_422.status_code == 422
+        assert res_422.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    legacy_ok = client.post(
+        "/api/v1/agent/query",
+        json={
+            "question": "그럼 부채비율은?",
+            "context": {"corp_codes": ["00000001"], "last_intent": "DETAIL"},
+        },
+    )
+    assert legacy_ok.status_code == 200
 
     class BrokenFinance(FakeFinanceService):
         def detail(self, corp_code: str) -> DetailResult:
