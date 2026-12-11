@@ -151,6 +151,9 @@ _PRIOR_PERIOD: dict[Period, Period] = {"current": "previous", "previous": "two_b
 _DETAIL_CHANGE_SUMMARY = (
     "선택한 기간을 직전 기와 비교해 주요 재무지표의 변화 방향을 정리했습니다."
 )
+_OLDEST_DETAIL_SUMMARY = (
+    "전전기 주요 재무지표를 정리했습니다. 그보다 앞선 기간의 자료는 제공되지 않습니다."
+)
 _SINGLE_PERIOD_ONLY = re.compile(r"(?:당기|전기|전전기)\s*(?:만|(?:수치|값)만)")
 
 
@@ -196,7 +199,8 @@ class DefaultReportGenerator:
         group_sections: tuple[AnalysisSection, ...] = ()
         comparison_summary = ""
         missing_comparison_values = False
-        detail_changes: tuple[_Fact, ...] = ()
+        detail_facts: tuple[_Fact, ...] = ()
+        detail_summary = _DETAIL_CHANGE_SUMMARY
         detail_gaps: tuple[AnalysisSection, ...] = ()
         requested = _requested_keys(question)
         wants_trend = _asks_for_trend(question.casefold())
@@ -237,24 +241,28 @@ class DefaultReportGenerator:
                 comparison_summary = f"선택한 {len(comparison.companies)}개 기업의 핵심 재무 차이를 정리했습니다."
         else:
             prior = _PRIOR_PERIOD.get(period)
-            # 상세의 일반 요약에만 직전 기를 포함한다. 검색 요약·특정 지표·추세 질문의 범위는 유지한다.
             if (
                 comparison is None
                 and result.search_total is None
                 and len(result.companies) == 1
-                and prior is not None
                 and (not requested or wants_period_change)
                 and not wants_trend
                 and not _SINGLE_PERIOD_ONLY.search(question)
             ):
-                detail_changes, detail_gaps = _detail_change_facts(
-                    result.companies[0], prior, period, requested
-                )
-            # 두 기간 근거가 없으면 당기 숫자로만 바꾸어 요청을 완료하지 않는다.
+                detail = result.companies[0]
+                if prior is not None:
+                    detail_facts, detail_gaps = _detail_change_facts(
+                        detail, prior, period, requested
+                    )
+                elif not question.strip():
+                    # 가장 오래된 기는 선택 기의 값과 원본 근거만으로 요약한다.
+                    detail_facts = _oldest_detail_facts(detail)
+                    detail_summary = _OLDEST_DETAIL_SUMMARY
+            # 두 기간을 요구한 질문을 한 기간의 수치만으로 완료하지 않는다.
             source_facts = (
-                detail_changes
+                detail_facts
                 if wants_period_change and comparison is None and len(result.companies) == 1
-                else detail_changes or tuple(_collect_facts(result, period))
+                else detail_facts or tuple(_collect_facts(result, period))
             )
         facts = {f"F{index}": fact for index, fact in enumerate(source_facts, 1)}
         warnings = dict.fromkeys(
@@ -307,12 +315,12 @@ class DefaultReportGenerator:
                 # 계획기와 공유하는 재시도 예산을 여기서 별도로 늘리지 않는다.
                 pass
             else:
-                if detail_changes:
+                if detail_facts:
                     # 모델은 검증된 사실의 강조 순서를 고른다. 나머지 항목과 근거는 서버가 채운다.
-                    sections = _detail_change_sections(
-                        (*used_facts, *detail_changes), detail_gaps, question
+                    sections = _detail_sections(
+                        (*used_facts, *detail_facts), detail_gaps, question
                     )
-                    summary = _DETAIL_CHANGE_SUMMARY
+                    summary = detail_summary
                 elif detail_gaps:
                     sections = (*sections, *detail_gaps)
                 if group_sections:
@@ -339,13 +347,13 @@ class DefaultReportGenerator:
                 )
 
         warnings["LLM_FALLBACK"] = None
-        if detail_changes:
+        if detail_facts:
             return AnalysisResult(
                 "fallback",
                 tuple(companies),
                 period,
-                _DETAIL_CHANGE_SUMMARY,
-                _detail_change_sections(detail_changes, detail_gaps, question),
+                detail_summary,
+                _detail_sections(detail_facts, detail_gaps, question),
                 tuple(warnings),
             )
         if group_sections:
@@ -425,6 +433,32 @@ def _detail_change_facts(
     return tuple(facts), tuple(gaps)
 
 
+def _oldest_detail_facts(detail: DetailResult) -> tuple[_Fact, ...]:
+    """선택 기의 확인된 핵심 값을 주제별로 묶어 본문 반복을 줄인다."""
+    values = {
+        fact.key: fact for fact in _company_facts(detail, "two_back", compact=True)
+    }
+    facts = []
+    for title, keys in _DETAIL_CHANGE_GROUPS:
+        # 카드의 근거는 본문에 표시한 지표에서만 모은다.
+        selected = [values[key] for key in keys if key in values]
+        if not selected:
+            continue
+        facts.append(
+            _Fact(
+                detail.company.corp_code,
+                "two_back",
+                selected[0].key,
+                ", ".join(fact.value for fact in selected),
+                None,
+                _evidence_ids(selected),
+                "매출과 수익성" if title == "성장과 수익성" else title,
+                " · ".join(fact.sentence for fact in selected),
+            )
+        )
+    return tuple(facts)
+
+
 def _metric_change_sentence(change: _MetricChange) -> str:
     """방향은 원값으로 결정하고, 금액 차이와 비율 차이의 단위를 구분한다."""
     previous, selected = change.previous, change.selected
@@ -479,10 +513,10 @@ def _change_relationship(first: _MetricChange, second: _MetricChange) -> str:
     return f"두 지표는 {relationship} 방향으로 움직였습니다."
 
 
-def _detail_change_sections(
+def _detail_sections(
     facts: tuple[_Fact, ...], gaps: tuple[AnalysisSection, ...], question: str
 ) -> tuple[AnalysisSection, ...]:
-    """선택된 해석을 먼저 배치하고 각 해석의 근거와 비교 불가 안내를 보존한다."""
+    """선택된 사실을 먼저 배치하고 각 섹션의 근거와 비교 불가 안내를 보존한다."""
     sections = [
         AnalysisSection(fact.title, fact.sentence, fact.evidence_ids)
         for fact in dict.fromkeys(facts)
@@ -788,7 +822,9 @@ def _collect_comparison_differences(
         )
 
 
-def _company_facts(detail: DetailResult, period: Period) -> Iterator[_Fact]:
+def _company_facts(
+    detail: DetailResult, period: Period, *, compact: bool = False
+) -> Iterator[_Fact]:
     """기업별로 근거가 있는 수치와 매출·영업이익 추세를 문장으로 구성한다."""
     company = detail.company
     company_label = _company_label(company)
@@ -804,9 +840,10 @@ def _company_facts(detail: DetailResult, period: Period) -> Iterator[_Fact]:
             continue
         amount, display = _format_fact_value(value, point.unit)
         label = _LABELS[point.key]
-        sentence = (
-            f"{company_label}의 {_PERIOD_NAMES[period]} {label} 값은 {display}입니다."
-        )
+        if compact:
+            sentence = f"{label} {_format_report_amount(value, point.unit)}"
+        else:
+            sentence = f"{company_label}의 {_PERIOD_NAMES[period]} {label} 값은 {display}입니다."
         yield _Fact(
             company.corp_code,
             period,
@@ -817,6 +854,9 @@ def _company_facts(detail: DetailResult, period: Period) -> Iterator[_Fact]:
             label,
             sentence,
         )
+
+    if compact:
+        return  # 한 기간을 표시하는 카드에는 세 기간 추세를 넘기지 않는다.
 
     for series in detail.series:
         if series.key not in ("revenue", "operating_income") or not all(
