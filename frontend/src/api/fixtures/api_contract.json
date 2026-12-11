@@ -7047,7 +7047,9 @@
             "type": "string",
             "enum": [
               "increasing",
-              "decreasing"
+              "decreasing",
+              "any_decrease",
+              "no_decrease"
             ]
           }
         },
