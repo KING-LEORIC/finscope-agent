@@ -27,6 +27,14 @@ METRIC_KEYS: tuple[str, ...] = (
 ALL_KEYS: tuple[str, ...] = ACCOUNT_KEYS + METRIC_KEYS
 PERIODS: tuple[str, ...] = ("two_back", "previous", "current")
 UNIT_WARNING: str = "UNIT_SCALE_UNVERIFIED"
+CONTEXT_SEARCH_KEYS: tuple[str, ...] = (
+    "query",
+    "currency",
+    "fs_div",
+    "filters",
+    "trends",
+    "sort",
+)
 
 A: list[str] = list(ACCOUNT_KEYS)
 M: list[str] = list(METRIC_KEYS)
@@ -47,7 +55,7 @@ def require_unit_warning(r: Mapping[str, Any]) -> None:
 
 def check_semantics(model: str, r: Mapping[str, Any]) -> None:
     """구조 검증이 성공한 객체만 입력. 실패 시 ValueError, 성공 시 None."""
-    if model in ("SearchRequest", "AppliedSearch"):
+    if model in ("SearchRequest", "AppliedSearch", "ContextSearch"):
         trends = r.get("trends", [])
         require(len({x["key"] for x in trends}) == len(trends), "duplicate trend key")
     elif model == "Series":
@@ -174,6 +182,26 @@ def check_semantics(model: str, r: Mapping[str, Any]) -> None:
             require_unit_warning(r)
         require(r["mode"] != "unavailable" or r["sections"] == [], "unavailable sections")
     elif model == "AgentResponse":
+        # v8.0 후속 질문 문맥 일관성 검증:
+        # OK/PARTIAL에서는 실제 실행된 결과의 기간·검색 조건과 응답 context가 일치해야 하며,
+        # 비-SEARCH 응답에는 직전 검색 조건(last_search)이 남아 있으면 안 된다.
+        ctx = r["context"]
+        if r["status"] in ("OK", "PARTIAL"):
+            if r["search"] is not None:
+                applied = r["search"]["applied"]
+                if "last_period" in ctx:
+                    require(ctx["last_period"] == applied["period"], "context search period")
+                if "last_search" in ctx:
+                    require(
+                        ctx["last_search"] == {k: applied[k] for k in CONTEXT_SEARCH_KEYS},
+                        "context applied search",
+                    )
+            else:
+                # 비-SEARCH 응답에 이전 검색 조건이 남으면 후속 질문이 잘못된 검색을 이어받는다.
+                require("last_search" not in ctx, "context stale search")
+                for key in ("comparison", "analysis"):
+                    if r[key] is not None and "last_period" in ctx:
+                        require(ctx["last_period"] == r[key]["period"], "context period mismatch")
         panels = {
             "search": "SearchResult",
             "detail": "DetailResult",
