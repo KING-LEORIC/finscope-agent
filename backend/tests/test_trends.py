@@ -76,6 +76,35 @@ def test_trend_requires_three_values_and_the_correct_period_slots():
         assert result is None
 
 
+@pytest.mark.parametrize(
+    ("amounts", "any_decrease", "no_decrease"),
+    [
+        ((100, 80, 110), True, False),
+        ((100, 120, 110), True, False),
+        ((100, 90, 80), True, False),
+        ((100, 100, 140), False, True),
+        ((-0, 0, 0), False, True),
+        ((-10, -20, 0), True, False),
+        ((100, 80, None), None, None),
+        ((None, 80, 70), None, None),
+    ],
+)
+def test_decline_counts_use_both_adjacent_periods(amounts, any_decrease, no_decrease):
+    series = Series("00126380", "operating_income", _points("operating_income", amounts))
+
+    assert matches_trend(series, "any_decrease") is any_decrease
+    assert matches_trend(series, "no_decrease") is no_decrease
+
+
+@pytest.mark.parametrize("change", [{"evidence_ids": ()}, {"period_label": "제54기"}, {"unit": "USD"}])
+def test_decline_count_is_indeterminate_when_an_interval_cannot_be_verified(change):
+    first, middle, last = _points("operating_income", (100, 80, 70))
+    series = Series("00126380", "operating_income", (replace(first, **change), middle, last))
+
+    assert matches_trend(series, "any_decrease") is None
+    assert matches_trend(series, "no_decrease") is None
+
+
 def test_build_series_orders_all_15_keys_and_preserves_missing_points():
     values = tuple(
         point for key in ALL_KEYS for point in _points(key, (100, None, 140))
