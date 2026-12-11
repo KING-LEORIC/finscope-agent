@@ -270,14 +270,19 @@ def _build_message(plan: QueryPlan, exec_res: ToolExecutionResult) -> str:
 
     if exec_res.intent == "DETAIL" and exec_res.detail is not None:
         name = exec_res.detail.company.corp_name
-        if exec_res.status == "PARTIAL" and exec_res.analysis is None:
-            return f"{name} 상세 데이터를 조회했으나 선택 분석에 실패했습니다."
+        if exec_res.status == "PARTIAL":
+            if exec_res.analysis is None:
+                return f"{name} 상세 데이터를 조회했으나 선택 분석에 실패했습니다."
+            if exec_res.analysis.mode == "unavailable":
+                return f"{name} 상세 데이터를 조회했습니다. {exec_res.analysis.summary}"
         return f"{name} 상세 재무 정보를 조회했습니다."
 
     if exec_res.intent == "COMPARE" and exec_res.comparison is not None:
         count = len(exec_res.comparison.companies)
-        if exec_res.status == "PARTIAL" and exec_res.analysis is None:
-            return f"{count}개 기업 비교 결과를 조회했으나 선택 분석에 실패했습니다."
+        if exec_res.status == "PARTIAL":
+            if exec_res.analysis is None:
+                return f"{count}개 기업 비교 결과를 조회했으나 선택 분석에 실패했습니다."
+            return f"{count}개 기업을 조회했습니다. 일부 요청 지표의 비교 근거가 부족합니다."
         return f"{count}개 기업의 재무 지표를 비교했습니다."
 
     if exec_res.intent == "ANALYZE" and exec_res.analysis is not None:
