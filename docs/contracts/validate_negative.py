@@ -176,3 +176,17 @@ for model, key in (
     mutate(model, key, lambda r: r["warnings"].remove("UNIT_SCALE_UNVERIFIED"),
            model + " missing unit warning", "semantic")
 print("PASS: 32 negative mutations (16 schema + 16 semantic); not live API tests.")
+
+# v8.0 Context mutations (separate from the v7.5 baseline).
+base = deepcopy(m['agent_response']['context'])
+for label, change in [
+    ('null period', lambda x: x.update(last_period=None)),
+    ('null search', lambda x: x.update(last_search=None)),
+    ('invalid period', lambda x: x.update(last_period='2025')),
+    ('search without period', lambda x: x.pop('last_period')),
+    ('missing filter field', lambda x: x['last_search'].pop('filters')),
+    ('pagination in context', lambda x: x['last_search'].update(page=1)),
+]:
+    ctx=deepcopy(base); change(ctx); check(label, 'Context', ctx)
+assert schema('Context').is_valid({'corp_codes': [], 'last_intent': None})
+print('PASS: 6 v8 Context negative mutations and legacy context compatibility')

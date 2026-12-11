@@ -53,6 +53,16 @@ const agentOK = (r: AgentResponse) => {
   const fields=['search','detail','comparison','analysis'] as const;
   const present=fields.filter(k=>r[k]!==null);
   if(r.status==='NEED_CLARIFICATION'||r.status==='UNSUPPORTED') return present.length===0&&(r.intent==='UNSUPPORTED')===(r.status==='UNSUPPORTED');
+  const ctx=r.context;
+  if(r.search){const a=r.search.applied;
+    if(ctx.last_period!==undefined&&ctx.last_period!==a.period)return false;
+    if(ctx.last_search!==undefined){const c=ctx.last_search;
+      if(c.query!==a.query||c.currency!==a.currency||c.fs_div!==a.fs_div||!eq(c.filters,a.filters)||!eq(c.trends,a.trends)||!eq(c.sort,a.sort))return false;
+    }
+  }else{
+    if(ctx.last_search!==undefined)return false;
+    if(ctx.last_period!==undefined&&((r.comparison&&ctx.last_period!==r.comparison.period)||(r.analysis&&ctx.last_period!==r.analysis.period)))return false;
+  }
   const primary={SEARCH:'search',DETAIL:'detail',COMPARE:'comparison',ANALYZE:'analysis',UNSUPPORTED:null}[r.intent];
   if(!primary||!present.some(k=>k===primary)||present.some(k=>!(primary==='analysis'?['analysis','detail','comparison']:[primary,'analysis']).includes(k))||(r.detail&&r.comparison))return false;
   if((r.search&&!searchOK(r.search))||(r.detail&&!detailOK(r.detail))||(r.comparison&&!compareOK(r.comparison))||(r.analysis&&!analysisOK(r.analysis)))return false;

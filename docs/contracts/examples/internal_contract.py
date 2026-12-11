@@ -176,9 +176,19 @@ class QueryPlan:
     needs_analysis: bool
     message: str
 
+class ContextSearch(TypedDict):
+    query: str
+    currency: Currency
+    fs_div: FsDiv | None
+    filters: list[Filter]
+    trends: list[Trend]
+    sort: Sort
+
 class Context(TypedDict):
     corp_codes: list[str]
     last_intent: Intent | None
+    last_period: NotRequired[Period]
+    last_search: NotRequired[ContextSearch]
 
 class AgentRequest(TypedDict):
     question: str

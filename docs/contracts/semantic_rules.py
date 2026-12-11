@@ -74,6 +74,16 @@ def check_semantics(model, r):
             require_unit_warning(r)
         require(r['mode']!='unavailable' or r['sections']==[], 'unavailable sections')
     elif model == 'AgentResponse':
+        ctx=r['context']
+        if r['status'] in ('OK','PARTIAL'):
+            if r['search'] is not None:
+                applied=r['search']['applied']
+                if 'last_period' in ctx: require(ctx['last_period']==applied['period'], 'context search period')
+                if 'last_search' in ctx: require(ctx['last_search']=={k:applied[k] for k in ('query','currency','fs_div','filters','trends','sort')}, 'context applied search')
+            else:
+                require('last_search' not in ctx, 'context stale search')
+                for key in ('comparison','analysis'):
+                    if r[key] is not None and 'last_period' in ctx: require(ctx['last_period']==r[key]['period'], 'context period mismatch')
         panels={'search':'SearchResult','detail':'DetailResult','comparison':'CompareResult','analysis':'AnalysisResult'}
         present={k for k in panels if r[k] is not None}
         if r['status'] in ('NEED_CLARIFICATION','UNSUPPORTED'):

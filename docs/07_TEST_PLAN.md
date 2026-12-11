@@ -8,7 +8,7 @@ v7.5 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 
 | 순서 | Day | 테스트 파일 | ID | 합격 기준 |
 |---:|---|---|---|---|
-| 01 | 1 | `docs/contracts/examples/test_examples.cjs` | T08/T09 | 46개 응답 중 200 의미 검증, 초기/필터 Mock, 81개 근거, 취소·오류; Ajv 실제 설치 후 구조 검증 |
+| 01 | 1 | `docs/contracts/examples/test_examples.cjs` | T08/T09 | 48개 응답 중 200 의미 검증, 초기/필터 Mock, 81개 근거, 취소·오류; Ajv 실제 설치 후 구조 검증 |
 | 02 | 2 | `frontend/src/tests/client.test.ts` | T09 | 정상/422/404/409/503/500, JSON 오류, abort/stale, 요청-응답 ID, 32개 변이 |
 | 03 | 2 | `frontend/src/tests/FinanceTable.test.tsx` | T08 | Decimal 문자열, N/A와 0, 근거·단위 표시 |
 | 04 | 2 | `frontend/src/tests/ExplorePage.test.tsx` | T02/T08/T09 | 최초 진입 자동 POST {}, loading→rows/KPI/total, 0건·503/500·재시도, 초기화·페이지·필터·취소, StrictMode stale |
@@ -52,13 +52,13 @@ v7.5 · A 취합 / 담당자가 작성·실행 / [개발 순서](06_DEVELOPMENT_
 | 순서 | Day | 테스트 파일 | ID | 합격 기준 |
 |---:|---|---|---|---|
 | 01 | 1 | `docs/contracts/validate_contract.py` | T09 | 7 API, 38 모델, 81 근거, 기본값 및 fixture |
-| 02 | 1 | `docs/contracts/validate_responses.py` | T09 | 46개 fixture·33 상태 조합, 요청 기본값과 applied 일치 |
+| 02 | 1 | `docs/contracts/validate_responses.py` | T09 | 48개 fixture·33 상태 조합, 요청 기본값과 applied 일치 |
 | 03 | 1 | `docs/contracts/validate_negative.py` | T09 | 32개 변이 거부 |
 | 03a | 1 | `docs/contracts/examples/internal_flow_example.py` | T04/T09 | 합성 AccountBundle 27개, 상세·검색·비교·분석 사실·AgentResponse 8개 사례; 실제 앱 검사와 별개 |
 | 04 | 2 | `backend/tests/test_router.py` | T07 | SDS 21개 사례, 의도·조건·문맥·금지 입력 |
 | 05 | 3 | `backend/tests/test_agent.py` | T07/T11 | 최대 4도구, injection, timeout 전후·공유 재시도·부분 성공·미지원; 선택 기능 |
 | 06 | 3 | `backend/tests/test_api.py` | T09/T02 | health 200/503/500, POST {} 초기 목록과 기본값, 준비 전 503, LLM 없이 200, 7 API 정상/422/404/409/503/500, CORS |
-| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 46개 fixture·32개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null, 공통 내부 모델 → wire 필드 변환 및 Agent 패널 |
+| 07 | 3 | `backend/tests/test_contract.py` | T09 | FastAPI /openapi.json 의미 대조, 48개 fixture·32개 변이(요청 422/응답 500), 배열·참조·ID·decimal/null, 공통 내부 모델 → wire 필드 변환 및 Agent 패널 |
 | 08 | 4 | `backend/tests/test_performance.py` | T10 | 실데이터 warm 검색/상세 각 20회 p95, 환경 기록 |
 | 09 | 5 | `backend/tests/test_api.py` | T09 | 실제 API·장애 및 회귀 |
 
@@ -124,7 +124,7 @@ TypeScript는 팀 설치 환경에서 실행한다. 전체 OpenAPI 규격 검증
 | analyze | llm/fallback/unavailable, 근거 검증, 기존 표 유지 | C/D/A |
 | agent | SEARCH/DETAIL/COMPARE/ANALYZE, PARTIAL/재질문/미지원, 최대 4도구 | D/C/A |
 
-46개 fixture 전체는 [API 명세](04_API_SPEC.md)와 [manifest](contracts/response_scenarios.json)로 추적한다. 각 409/503/500의 setup을 테스트에서 별도로 재현한다.
+48개 fixture 전체는 [API 명세](04_API_SPEC.md)와 [manifest](contracts/response_scenarios.json)로 추적한다. 각 409/503/500의 setup을 테스트에서 별도로 재현한다.
 
 ## 결과 기록 양식 (Day5 담당자별 reports/)
 | 시험 ID | 기능 ID | 파일/명령 | 실행 환경 | 기대값 | 실제값 | PASS/FAIL/SKIP | 담당/조치 |
@@ -135,7 +135,7 @@ TypeScript는 팀 설치 환경에서 실행한다. 전체 OpenAPI 규격 검증
 
 
 ## 공동 검증 원칙
-Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 시험, Day4 실데이터/E2E/LLM/성능. Ajv 8 2020-12를 설치 후 46개 fixture 및 32개 변이 전체에 createValidator를 적용한다. Node 참조 시험은 Ajv 없이 의미 검증만 수행한다. FastAPI 자동 명세는 기준 API 계약서와 의미 비교하며 Pydantic custom 검증은 실제 요청/응답 시험을 별도로 수행한다. 409/503/500은 각각 setup을 재현한다. 원본·실제 앱·LLM 미실행은 SKIP이며 mock 통과로 대체하지 않는다.
+Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 시험, Day4 실데이터/E2E/LLM/성능. Ajv 8 2020-12를 설치 후 48개 fixture 및 32개 변이 전체에 createValidator를 적용한다. Node 참조 시험은 Ajv 없이 의미 검증만 수행한다. FastAPI 자동 명세는 기준 API 계약서와 의미 비교하며 Pydantic custom 검증은 실제 요청/응답 시험을 별도로 수행한다. 409/503/500은 각각 setup을 재현한다. 원본·실제 앱·LLM 미실행은 SKIP이며 mock 통과로 대체하지 않는다.
 
 ## v7.2 통화·금액 회귀 상세 (기존 T01/T02/T03/T04/T05/T08/T09)
 | 담당/ID | 시험 | 합격 기준 |
@@ -145,7 +145,7 @@ Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 
 | B/T01/T04 | 원본 해시, 4통화 전수 검사와 표본 금액 재현 | 분포와 표본 매출 일치. 전수 스케일 검증으로 간주하지 않음; 품질 보고서와 경고 확인 |
 | C/T02/T03/T05 | KRW/USD/CNY/JPY, 동일 통화 필터·비교 및 혼합 비교 | ×1 Decimal 그대로, 같은 통화만 정렬/비교, 혼합 비교 409/Agent 재질문, %와 pp 구분 |
 | D/A/T09 | 의미 검증 | 모든 검색 차트 기간 단위, 상세/비교 단위, 요청 통화, 상위·중첩 결과의 경고; 기존 17개 + 신규 15개 부정 검사 |
-| D/A/T09 | `contracts/currency_examples.json` 및 `validate_currency.py` | USD/CNY/JPY 독립 검색·각 3개 상세, 81개 근거씩, USD 비교. 기존 46개 HTTP mock은 별도 유지 |
+| D/A/T09 | `contracts/currency_examples.json` 및 `validate_currency.py` | USD/CNY/JPY 독립 검색·각 3개 상세, 81개 근거씩, USD 비교. 기존 48개 HTTP mock은 별도 유지 |
 | A/T08 | `currency_format.ts` 참조 테스트 및 실제 UI 이관 | 원/달러/위안/엔, N/A/0/음수, 2^53 초과 소수, 표시 HALF_UP, 정확한 필터 문자열, 입력 오류 및 128자 제한 |
 
 실제 FastAPI/React/Ajv 및 C/D 구현 테스트는 별도로 수행한다. 참조 코드 통과를 실제 앱 완료로 기록하지 않는다.
@@ -182,3 +182,27 @@ Day1 정적 계약과 참조 코드 시험, Day3 실제 FastAPI와 React 계약 
 v7.4 당시(2026-12-08) 로컬 사용자 보고: Loader 19 + KRX Loader 22 + ETL 10 = 51 passed(외부 telemetry DeprecationWarning 1건); DB 생성/재실행 PASS. 당시 신규 갱신/Repository 시험은 기존 51개에 포함되지 않았다.
 
 2026-12-09 v7.5 사용자 로컬 `python -m pytest -q`: 332 passed, 5 skipped, 1 warning, 17.47초. skip 사유는 별도 확인 대상이며 프론트엔드·E2E·실제 LLM 전체 검증 완료를 의미하지 않는다. 상세 결과는 담당자별 `reports/`에서 관리한다.
+
+## v8.0 후속 질문
+
+[공통 계약](04_API_SPEC.md#v80-후속-질문-공통-계약)을 적용한다. 기존 기능 및 기타 리팩토링은 범위 밖이다.
+
+### T12 연속 질문 인수 시험 (실제 앱에서 실행)
+
+
+
+별도 표시가 없는 질문은 같은 채팅방에서 순서대로 입력합니다.
+
+| 번호 | 질문 흐름 | 기대 결과 |
+|---|---|---|
+| 1 | `삼성전자 전기 매출액 알려줘` → `그럼 부채비율은?` | 삼성전자 **전기 부채비율**을 조회하고 전기 근거를 표시합니다. |
+| 2 | `삼성전자와 SK하이닉스 전기 영업이익률 비교해 줘` → `그럼 당기 영업이익률은?` | 같은 두 기업을 **당기 영업이익률**로 비교합니다. |
+| 3 | `부채비율 40% 이하 기업 보여줘` → `그중 ROE 10% 이상만` | **부채비율 ≤ 40% AND ROE ≥ 10%**를 적용합니다. |
+| 4 | 3번에 이어 `부채비율 기준을 50% 이하로 바꿔줘` → `그 조건 그대로 전기로 봐줘` | **부채비율 ≤ 50% AND ROE ≥ 10%**를 유지하고 마지막 요청에서 기간만 전기로 바꿉니다. |
+| 5 | 4번 뒤 **새 방을 열고** `그중 ROE 10% 이상만` | 이전 방의 기간과 필터가 전달되지 않습니다. 어떤 검색에 조건을 추가할지 되묻습니다. |
+| 6 | 단일 기업 문맥이 저장된 **구버전 채팅 기록**을 열고 `그럼 부채비율은?` | 저장된 기업을 이어받습니다. 기간 기록이 없으므로 **당기**를 사용합니다. |
+
+재질문이 필요한 경우에는 데이터 패널 없이 확인 요청을 반환합니다. 조건을 추가하거나 변경한 뒤 `OK`가 나오면 모든 조건이 `search.applied`에 반영됐는지도 확인합니다.
+
+
+추가: 잘못된 ContextSearch/null/기간 누락은 422, 합친 조건이 부적합하면 재질문, 실패·취소·방 전환 시 기존 문맥 보존, 독립 질문에서 기존 조건 미적용. 모든 기존 회귀 유지.

@@ -1,6 +1,6 @@
 # SDS | 시스템·구현 설계
 
-v7.5 · 2026-12-09 · D 작성 / B·C 검토 / A 승인
+v8.0 · 2026-12-11 · D 작성 / B·C 검토 / A 승인
 
 ## 1. 시스템 아키텍처
 ```text
@@ -49,7 +49,7 @@ B의 원본 처리와 C의 계산 규칙은 [02_DATA_SPEC.md](02_DATA_SPEC.md)�
 → 결정론적 수치/표/차트/근거 → 선택적 LLM 설명 검증
 → 정상 / 부분 성공 / 재질문 / 미지원 응답
 ```
-지원 의도 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED. 검색 도구는 수동 검색과 동일한 ScreenIndex를 사용한다. 도구는 search/detail/compare/analyze만 허용하고 SQL, Python 실행, 파일 접근, 임의 URL 호출은 금지한다. 모든 입력은 공통 요청 모델로 재검증한다. 불명확한 기업명과 부적합한 비교 기준은 Agent에서 HTTP 200 NEED_CLARIFICATION으로 안내한다. 직접 API는 404/409. 문맥은 선택/상세/비교/분석 기업만 최대 5개; 전체 검색 결과 자동 저장 금지. 단순 후속 질문은 선택 기능이다. 검색 분석 시 현재 페이지 앞 최대 5개, 실제 분석 기업 코드 및 전체 결과 수를 명시한다. 분석 범위가 서로 다른 통화/FS인 경우 기업별 관찰만 가능하며 통합 비교를 하지 않는다.
+지원 의도 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED. 검색 도구는 수동 검색과 동일한 ScreenIndex를 사용한다. 도구는 search/detail/compare/analyze만 허용하고 SQL, Python 실행, 파일 접근, 임의 URL 호출은 금지한다. 모든 입력은 공통 요청 모델로 재검증한다. 불명확한 기업명과 부적합한 비교 기준은 Agent에서 HTTP 200 NEED_CLARIFICATION으로 안내한다. 직접 API는 404/409. 문맥은 선택/상세/비교/분석 기업만 최대 5개; 전체 검색 결과 자동 저장 금지. 후속 질문은 v8.0 필수 기능이며 아래 공통 계약을 따른다. 검색 분석 시 현재 페이지 앞 최대 5개, 실제 분석 기업 코드 및 전체 결과 수를 명시한다. 분석 범위가 서로 다른 통화/FS인 경우 기업별 관찰만 가능하며 통합 비교를 하지 않는다.
 
 C는 사전 계산된 사실과 근거 ID를 모델에 전달하고 구조화된 설명을 검증한다. 알 수 없는 근거, 새 숫자, 근거 없는 외부 인과 또는 형식 불일치 시 규칙 기반 fallback. 자유문장의 의미 검증이 완전한 환각 차단을 보장하지 않으므로 평가 질문 5건을 별도로 검사한다. 모델 호출 전체 요청 예산 45초, 개별 호출 최대 20초, 전체 요청에서 최대 1회 재시도(남은 예산 내), 계획과 설명이 같은 deadline 공유. SDK 자체 재시도 비활성화. 실제 HTTP timeout은 SDK 및 실행환경으로 확인해야 한다. 예산 초과 시 주 결과를 확보한 경우만 PARTIAL, 분석은 fallback 또는 unavailable. 키가 없으면 지원되는 규칙 질문만 처리하고 나머지는 재질문/미지원. 로그는 request_id, intent, 도구명, 시간, 데이터 해시, 오류 코드만 기록; 키와 전체 질문/CSV/모델 원문 기록 금지.
 
@@ -229,3 +229,14 @@ A는 최초 진입과 초기화에 `client.search({})`를 사용한다. Mock은 
 B의 `backend/app/data/repository.py`에서 `prepare_repository(data_root: str | Path, krx_api_key: str) -> SQLiteRepository`를 제공한다(구체 구현 생성 함수이며 공통 Protocol 변경 아님). DB는 별도 초기화 명령으로 미리 생성한다. 함수가 DB 및 스냅샷을 검증하고 오늘 성공 이력이 없으면 갱신을 시도한 후 일관된 Repository를 반환한다. D는 이 함수만 호출하고 기존 인덱스/서비스 조립 유지. 미설정·공백 키는 설정 오류로 기동을 중단한다. 키가 설정된 상태에서 외부 API/갱신 실패가 발생하면 유효한 seed 또는 마지막 정상 목록으로 준비 가능. 기존 정상 스냅샷이 없거나 DB 검증 실패 시 DATA_NOT_READY. 운영 중 갱신 금지: 수동 갱신 전 서버 중지, 완료 후 재시작(별도 인덱스 무효화 불필요). `dataset_hash`는 기존 DART 원본 해시, `company_count`와 `universe_count`는 상장 매칭 기업 수(통화 필터 전). API/Agent/화면 스키마 변경 없음. KRX 기준일·갱신 오류는 관리 로그/DB에 기록하며 신규 HTTP 필드 없음. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
 
 KRX 요청 수집 시간 예산 및 급변 정책은 DB SPEC 6.2절을 따른다(Agent의 45초 deadline과 별개). 갱신 실패가 있어도 정상 스냅샷이면 startup_error를 설정하지 않는다. `ReadyState`는 최종 Repository의 DART hash와 상장 매칭 기업 수를 사용한다. 설정 오류는 기존 `ConfigurationError`, 무효 DB/스냅샷은 `DataNotReadyError`로 구분한다. D는 `config.py`의 미사용 parquet_path 참조를 저장소 전체에서 확인 후 제거한다.
+
+## v8.0 후속 질문 공통 계약
+
+- 전체 대화 기록이 아닌 채팅방별 마지막 유효 Context를 누적 갱신한다. 서버는 요청 단위로 실행하며 DB/새 API/전체 기록 전달을 추가하지 않는다.
+- `corp_codes`, `last_intent`는 기존 필수 필드 유지. `last_period`와 `last_search`는 생략 가능하며 null은 금지한다. `last_search`가 있으면 `last_period`도 필요하다. 구버전 기록에서 기간이 없으면 current를 기본으로 사용한다.
+- `ContextSearch`는 AppliedSearch의 query, currency, fs_div, filters, trends, sort를 모두 포함한다. 기간은 last_period, 페이지와 건수는 저장하지 않는다. 기존 타입·제약 재사용.
+- 새 질문의 명시값 > 후속 질문에 한해 기존 문맥 > 기존 기본값. 독립 질문은 이전 검색 조건을 자동 적용하지 않는다. 명시 기업 우선. 모호한 참조는 NEED_CLARIFICATION.
+- `그중`은 AND로 추가, `바꿔줘`는 해당 지표의 기존 조건만 교체(동일 지표 범위 전체); 나머지 유지. 추세 중복·모순 또는 대상 불명확 시 재질문. 합쳐진 SearchRequest 전체를 다시 검증한다. 조건/기간 변경 시 page=1, 건수 생략 시 page_size=20. 기존 최대 조건 수 및 통화/FS 정책 유지.
+- OK/PARTIAL에서 유효 주 결과에 실제 적용한 기간을 기록. SEARCH는 search.applied에서 조건을 복사하고 기존 기업 저장 제한 유지. DETAIL/COMPARE/ANALYZE로 전환하면 last_search 생략. 기간은 검증된 실행 계획 및 결과 기준. 재질문/미지원은 검증된 이전 Context를 유지, HTTP 오류/취소/오래된 응답은 프론트가 기존 문맥 유지.
+- 마지막 지표 저장은 제외. `그럼 당기는?`처럼 지표가 필요한 조회에서 기간만 제시하면 재질문한다. 검색 문맥에서 `그 조건 그대로 전기로`는 기존 검색 조건 유지. 전체 이력 참조 및 특정 과거 대화 복귀는 제외.
+- 신규 채팅방은 기존 초기 기업 선택 정책 외 기간/검색 조건 없이 시작. 다른 방의 응답으로 현재 방 Context를 덮어쓰지 않는다. 프론트는 유효 응답 Context를 방별로 그대로 저장하고 다음 요청에 전달한다. 표시 조건은 search.applied 기준.

@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "FinSight AI API Contract",
-    "version": "4.1.0",
-    "description": "v6 설계 API 계약서 (OpenAPI 3.1). 기존 경로 및 필드를 유지하며 잘못된 요청·응답 제약을 강화한다."
+    "version": "4.2.0",
+    "description": "v8.0 후속 질문 문맥 확장. 기존 경로와 필수 필드 유지."
   },
   "servers": [
     {
@@ -6480,7 +6480,24 @@
                   ],
                   "context": {
                     "corp_codes": [],
-                    "last_intent": "SEARCH"
+                    "last_intent": "SEARCH",
+                    "last_period": "current",
+                    "last_search": {
+                      "query": "",
+                      "currency": "KRW",
+                      "fs_div": null,
+                      "filters": [],
+                      "trends": [
+                        {
+                          "key": "operating_income",
+                          "direction": "decreasing"
+                        }
+                      ],
+                      "sort": {
+                        "key": "revenue",
+                        "direction": "desc"
+                      }
+                    }
                   },
                   "warnings": [
                     "MOCK_DATA",
@@ -9061,13 +9078,24 @@
                 "type": "null"
               }
             ]
+          },
+          "last_period": {
+            "$ref": "#/components/schemas/Period"
+          },
+          "last_search": {
+            "$ref": "#/components/schemas/ContextSearch"
           }
         },
         "required": [
           "corp_codes",
           "last_intent"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "dependentRequired": {
+          "last_search": [
+            "last_period"
+          ]
+        }
       },
       "AgentRequest": {
         "type": "object",
@@ -9490,6 +9518,94 @@
         },
         "required": [
           "error"
+        ],
+        "additionalProperties": false
+      },
+      "ContextSearch": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 100,
+            "default": ""
+          },
+          "currency": {
+            "$ref": "#/components/schemas/Currency",
+            "default": "KRW"
+          },
+          "fs_div": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FsDiv"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            },
+            "maxItems": 10,
+            "default": []
+          },
+          "trends": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Trend"
+            },
+            "maxItems": 2,
+            "uniqueItems": true,
+            "default": [],
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "revenue"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 0,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "operating_income"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 0,
+                "maxContains": 1
+              }
+            ]
+          },
+          "sort": {
+            "$ref": "#/components/schemas/Sort",
+            "default": {
+              "key": "revenue",
+              "direction": "desc"
+            }
+          }
+        },
+        "required": [
+          "query",
+          "currency",
+          "fs_div",
+          "filters",
+          "trends",
+          "sort"
         ],
         "additionalProperties": false
       }

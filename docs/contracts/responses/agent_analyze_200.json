@@ -1264,7 +1264,8 @@
     "corp_codes": [
       "00000001"
     ],
-    "last_intent": "ANALYZE"
+    "last_intent": "ANALYZE",
+    "last_period": "current"
   },
   "warnings": [
     "MOCK_DATA",

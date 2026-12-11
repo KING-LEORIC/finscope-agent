@@ -83,13 +83,14 @@ def main():
     assert len(facts.companies) <= 5
     for name in ('agent_response', 'agent_detail_response', 'agent_compare_response',
                  'agent_analyze_response', 'agent_clarification_response', 'agent_unsupported_response',
-                 'agent_partial_response', 'agent_search_analysis_response'):
+                 'agent_partial_response', 'agent_search_analysis_response',
+                 'agent_followup_add_200_response', 'agent_followup_clarify_200_response'):
         agent = decode(AgentResponse, mock[name])
         if agent.status in ('NEED_CLARIFICATION', 'UNSUPPORTED'):
             assert all(x is None for x in (agent.search, agent.detail, agent.comparison, agent.analysis))
         else:
             assert getattr(agent, {'SEARCH':'search','DETAIL':'detail','COMPARE':'comparison','ANALYZE':'analysis'}[agent.intent]) is not None
-    print('PASS: AccountBundle 27, DetailResult 45/15, SearchResult, CompareResult, AnalysisFacts, AgentResponse 8 cases (mock only)')
+    print('PASS: AccountBundle 27, DetailResult 45/15, SearchResult, CompareResult, AnalysisFacts, AgentResponse 10 cases (mock only)')
 
 
 if __name__ == '__main__':

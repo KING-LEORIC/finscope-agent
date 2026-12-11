@@ -66,6 +66,18 @@ for s in scenarios:
         recursive(response)
         model=op['responses'][status]['content']['application/json']['schema']['$ref'].rsplit('/',1)[-1]
         check_semantics(model,response);check(True,'response semantics')
+        if path.endswith('/agent/query'):
+            ctx=response['context']; prior=s['request_body'].get('context',{'corp_codes':[],'last_intent':None})
+            if response['status'] in ('NEED_CLARIFICATION','UNSUPPORTED'):
+                check(ctx==prior,'clarification preserves valid context fixture')
+            else:
+                check('last_period' in ctx,'successful context period')
+                if response['search']:
+                    a=response['search']['applied'];check(ctx['last_period']==a['period'] and ctx['last_search']=={k:a[k] for k in ('query','currency','fs_div','filters','trends','sort')},'applied search context')
+                else:
+                    check('last_search' not in ctx,'non-search context clears search')
+                    if response['comparison']:check(ctx['last_period']==response['comparison']['period'],'comparison context period')
+                    if response['analysis']:check(ctx['last_period']==response['analysis']['period'],'analysis context period')
         if path.endswith('/search'):
             defaults={k:v['default'] for k,v in schemas['SearchRequest']['properties'].items()}
             check(response['applied']=={**defaults,**s['request_body']},'search applied request/defaults')

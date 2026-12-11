@@ -197,8 +197,8 @@ Reviewer: A (HTTP) / C (Agent)
 | 03 | `docs/contracts/api_contract.json` | OpenAPI 3.1 형식 설계 계약 | 04_API_SPEC |
 | 04 | `docs/contracts/types.ts` | 프론트 wire 타입 원본 | api_contract.json |
 | 05 | `docs/contracts/mock_examples.json` | 전체 합성 응답·오류 예시 | api_contract.json |
-| 06 | `docs/contracts/response_scenarios.json` | 46개 응답 시험 시나리오 | API 계약서, mock |
-| 07 | `docs/contracts/responses/*.json` | 전체 HTTP 응답 본문 46개 | mock, scenarios |
+| 06 | `docs/contracts/response_scenarios.json` | 48개 응답 시험 시나리오 | API 계약서, mock |
+| 07 | `docs/contracts/responses/*.json` | 전체 HTTP 응답 본문 48개 | mock, scenarios |
 | 08 | `docs/contracts/semantic_rules.py` | 공통 의미 검증 참조 | api_contract.json |
 | 09 | `docs/contracts/validate_contract.py` | 정적 계약 검증 | mock_examples, api_contract |
 | 10 | `docs/contracts/validate_responses.py` | 응답 계약 검증 | scenarios, API 계약서 |
@@ -256,7 +256,7 @@ Reviewer: A (HTTP) / C (Agent)
 ## 협업 및 작업량 관리
 - 단일 소유자 원칙. 공통 schemas/API 계약은 D만 수정, A/B/C 합의 후 동일 PR에서 타입·fixture 갱신. 다른 역할 1명 이상 리뷰.
 - CSV, SQLite(.db/-wal/-shm), 실제 키는 Git 제외. lockfile은 커밋. Day1 Python/Node/SDK·Ajv 버전 고정. 복사 fixture는 docs 원본과 동기화하고 자동 생성물은 직접 편집하지 않는다.
-- Day3 게이트 미달이면 선택 기능(스파크라인, 후속 질문, CSV export, 선택 상세 팝업)과 CSS 디테일을 먼저 중단. 필수 근거 조회는 유지. 실데이터 또는 LLM 미확보는 SKIP, 완료로 표시하지 않는다.
+- Day3 게이트 미달이면 선택 기능(스파크라인, CSV export, 선택 상세 팝업)과 CSS 디테일을 먼저 중단. 필수 근거 조회는 유지. 실데이터 또는 LLM 미확보는 SKIP, 완료로 표시하지 않는다.
 - A는 공통 Table/Chart/AnalysisPanel을 재사용하고, B/C/D는 fake repo/finance로 계약 선행 테스트. Day4 이후 Must 변경은 오류 수정만 허용.
 
 ## v7.2 기존 개발 파일 보완 (담당/순서 유지)
@@ -288,3 +288,16 @@ D는 기존 5개 Protocol·공통 모델·예외 유지, config의 parquet_path 
 
 ### v7.5 데이터셋 전환
 B의 입력 경로·고정 해시·회귀 기대값만 갱신한다. 기존 담당자 및 Day1~5 일정은 유지한다. 각 담당자는 최종 시험·검증 보고서를 `reports/` 아래 자신의 디렉토리에 기록하고 A가 취합한다.
+
+## v8.0 후속 질문
+
+[공통 계약](04_API_SPEC.md#v80-후속-질문-공통-계약)을 적용한다. 기존 기능 및 기타 리팩토링은 범위 밖이다.
+
+| 담당 | 작업 |
+|---|---|
+| A | AgentPage 및 채팅 저장소, API 타입/검증 계약 동기화; 구기록/새 방/경합 확인 |
+| D | core/schemas.py, agent/router.py, agent/service.py의 문맥 검증·계획·반환; API 계약 및 회귀 |
+| C | 동일 기업·기간·조건 직접 조회 대조, 근거와 회귀 검증; 필요 시 기존 분석 인터페이스 내 기간 전달 수정 |
+| B | 신규 작업 없음 (기존 데이터 계약 유지) |
+
+반영 순서: A의 새 필드 수용 검증 → D의 문맥 반환/후속 처리 → A/D/C 연동 검증.
