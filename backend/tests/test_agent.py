@@ -24,6 +24,7 @@ from app.core.internal_models import (
     Value,
 )
 from app.core.semantic_rules import ACCOUNT_KEYS, METRIC_KEYS, PERIODS
+from app.llm.generator import DefaultReportGenerator
 from app.main import ReadyState, create_app
 from tests.conftest import FakeFinanceService, FakeReportGenerator, FakeRepository
 
@@ -439,3 +440,24 @@ def test_agent_route_200_422_503_500(
         r_500 = c.post("/api/v1/agent/query", json={"question": "테스트기업1 상세"})
         assert r_500.status_code == 500
         assert r_500.json()["error"]["code"] == "INTERNAL_ERROR"
+
+
+def test_agent_reports_missing_requested_comparison_value(agent_details):
+    """선택한 지표의 값이 하나 빠지면 비교와 결측 사유를 PARTIAL로 반환한다."""
+    first, second = agent_details[:2]
+    metrics = tuple(
+        replace(point, value=None, status="MISSING_ACCOUNT", evidence_ids=())
+        if (point.key, point.period) == ("operating_margin", "current")
+        else point
+        for point in second.metrics
+    )
+    details = [first, replace(second, metrics=metrics)]
+    repo = FakeRepository(details, _build_evidence(details))
+    service = AgentService(repo, FakeFinanceService(details), DefaultReportGenerator(None))
+
+    response = service.run({"question": f"{first.company.stock_code}와 {second.company.stock_code} 영업이익률 비교"})
+
+    assert (response.intent, response.status) == ("COMPARE", "PARTIAL")
+    assert response.comparison is not None and response.analysis is not None
+    assert "ANALYSIS_PARTIAL_FAILURE" in response.warnings
+    assert "근거가 부족" in response.message
