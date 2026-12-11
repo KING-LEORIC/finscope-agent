@@ -109,9 +109,12 @@ class Filter(TypedDict):
     value: str  # 검증된 DecimalString; 계산 시 Decimal(value)
 
 
+TrendDirection = Literal['increasing', 'decreasing', 'any_decrease', 'no_decrease']
+
+
 class Trend(TypedDict):
     key: Literal['revenue', 'operating_income']
-    direction: Literal['increasing', 'decreasing']
+    direction: TrendDirection
 
 
 class Sort(TypedDict):
