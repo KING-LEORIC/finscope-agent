@@ -224,7 +224,7 @@ def _observe(status_code, body, expected):
     return observed
 
 
-def _run(db, fixture):
+def _run(db, fixture, *, judge=_judge, observe=_observe):
     """로컬 요청마다 대화 문맥을 비우고 실제 HTTP 라우터와 읽기 전용 도구를 실행한다."""
     with sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True) as conn:
         dataset_id, sha256 = conn.execute(
@@ -252,13 +252,13 @@ def _run(db, fixture):
                 "/api/v1/agent/query", json={"question": case["question"]}
             )
             body = response.json()
-            errors = _judge(response.status_code, body, case["expected"], finance)
+            errors = judge(response.status_code, body, case["expected"], finance)
             outcomes.append(
                 {
                     **case,
                     "http": response.status_code,
                     "checks": errors,
-                    "observed": _observe(response.status_code, body, case["expected"]),
+                    "observed": observe(response.status_code, body, case["expected"]),
                 }
             )
     return {
