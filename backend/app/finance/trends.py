@@ -1,9 +1,9 @@
 """계정·지표의 시계열, 직전 기 대비 변화, 세 기간 추세를 다룬다."""
 
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
-from typing import Literal, cast
+from typing import cast
 
-from app.core.internal_models import Key, Period, Series, Value
+from app.core.internal_models import Key, Period, Series, TrendDirection, Value
 from app.core.semantic_rules import ALL_KEYS, PERIODS
 from app.finance.metrics import normalize_period_label
 
@@ -65,12 +65,20 @@ def build_series(corp_code: str, values: tuple[Value, ...]) -> tuple[Series, ...
     return tuple(series)
 
 
-def matches_trend(
-    series: Series, direction: Literal["increasing", "decreasing"]
-) -> bool | None:
+def matches_trend(series: Series, direction: TrendDirection) -> bool | None:
     """요청 추세가 맞으면 True, 다르면 False, 비교할 수 없으면 None을 반환한다."""
     if tuple(point.period for point in series.points) != PERIODS:
         return None
+
+    if direction in ("any_decrease", "no_decrease"):
+        first, middle, last = series.points
+        earlier = adjacent_change(first, middle)
+        latest = adjacent_change(middle, last)
+        # 한쪽에서 감소를 확인했더라도 다른 구간을 검증할 수 없으면 판정 불가다.
+        if earlier is None or latest is None:
+            return None
+        declined = earlier < 0 or latest < 0
+        return declined if direction == "any_decrease" else not declined
 
     # 연도 추정 없이 명시적인 세 기수가 연속일 때만 비교한다.
     first_term, middle_term, last_term = (
