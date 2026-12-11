@@ -13,7 +13,7 @@ import { TrendChart } from '../components/TrendChart';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 // 정밀 문자열 포맷터 및 내부 경고 필터 참조 목적
-import { filterVisibleWarnings, formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
+import { type DisplayScale, SCALE_OPTIONS, filterVisibleWarnings, formatDeltaValue, formatPeriodLabel, formatStatusReason, formatValue, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
 // 계약 타입 참조 목적
 import type { AnalysisResult, CompareResult, Key, Period } from '../api/types';
 
@@ -56,6 +56,7 @@ const PERIODS: Period[] = ['two_back', 'previous', 'current'];
  */
 export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps) {
   const [period, setPeriod] = useState<Period>('current');
+  const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
   const [activeChartKey, setActiveChartKey] = useState<Key>('revenue');
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
 
@@ -88,7 +89,29 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="금액 표시 단위 선택"
+            className="flex items-center rounded-lg border p-0.5"
+            style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+          >
+            {SCALE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setDisplayScale(opt.id);
+                  saveDisplayScale(opt.id);
+                }}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                  displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
           <div className="fs-card flex items-center gap-1 p-1">
             {PERIODS.map((p) => (
               <button
@@ -218,7 +241,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
                                 <td className="px-4 py-2.5 font-medium">{row.label}</td>
                                 {cmp.companies.map((d, idx) => {
                                   const val = findValue([...d.accounts, ...d.metrics], row.key, cmp.period);
-                                  const text = formatValue(val);
+                                  const text = formatValue(val, displayScale);
                                   const reason = formatStatusReason(val);
                                   const diff =
                                     idx === 0
@@ -250,7 +273,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
                                                   : 'fs-muted'
                                             }`}
                                           >
-                                            차이: {diff.delta !== null ? `${diff.delta} ${diff.unit}` : 'N/A'}
+                                            차이: {formatDeltaValue(diff.delta, diff.unit, displayScale)}
                                           </span>
                                         )}
                                         {val && val.evidence_ids.length > 0 && (
@@ -324,6 +347,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
                     {analyzeApi.state.kind === 'success' && (
                       <AnalysisPanel
                         analysis={analyzeApi.state.data}
+                        scale={displayScale}
                         onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
                       />
                     )}
