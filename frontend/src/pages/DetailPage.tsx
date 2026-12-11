@@ -16,7 +16,7 @@ import { TrendChart } from '../components/TrendChart';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 // 정밀 문자열 포맷터 참조 목적
-import { filterVisibleWarnings, formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
+import { type DisplayScale, SCALE_OPTIONS, filterVisibleWarnings, formatPeriodLabel, formatStatusReason, formatValue, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
 // 계약 타입 참조 목적
 import type { AnalysisResult, DetailResult, Key, Period } from '../api/types';
 
@@ -54,6 +54,7 @@ export function DetailPage() {
   const { corpCode } = useParams();
   // 이미 받은 DetailResult에 3기간이 모두 포함되므로 기간 전환은 서버 재요청 없이 로컬 상태로 처리
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('current');
+  const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
 
   const detailApi = useApi<[string], DetailResult>((code, signal) => apiClient.detail(code, signal));
@@ -74,8 +75,31 @@ export function DetailPage() {
           ← 기업 탐색으로 돌아가기
         </Link>
 
-        {/* 기간 슬롯 로컬 전환 버튼 */}
-        <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-1">
+        {/* 표시 단위 및 기간 슬롯 로컬 전환 버튼 */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="group"
+            aria-label="금액 표시 단위 선택"
+            className="flex items-center rounded-lg border p-0.5"
+            style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+          >
+            {SCALE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setDisplayScale(opt.id);
+                  saveDisplayScale(opt.id);
+                }}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                  displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-1">
           {PERIODS.map((p) => (
             <button
               key={p}
@@ -88,6 +112,7 @@ export function DetailPage() {
               {formatPeriodLabel(p)}
             </button>
           ))}
+          </div>
         </div>
       </div>
 
@@ -159,6 +184,7 @@ export function DetailPage() {
               {analyzeApi.state.kind === 'success' && (
                 <AnalysisPanel
                   analysis={analyzeApi.state.data}
+                  scale={displayScale}
                   onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
                 />
               )}
@@ -218,7 +244,7 @@ export function DetailPage() {
                         <td className="px-4 py-2.5 font-medium text-slate-800">{item.label}</td>
                         {PERIODS.map((p) => {
                           const v = findValue(allValues, item.key, p);
-                          const txt = formatValue(v);
+                          const txt = formatValue(v, displayScale);
                           const reason = formatStatusReason(v);
                           return (
                             <td key={p} className="px-4 py-2.5 text-right">
