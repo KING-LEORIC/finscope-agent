@@ -16,7 +16,7 @@ import { TrendChart } from '../components/TrendChart';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
 // 정밀 문자열 포맷터 참조 목적
-import { formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
+import { filterVisibleWarnings, formatPeriodLabel, formatStatusReason, formatValue } from '../utils/formatters';
 // 계약 타입 참조 목적
 import type { AnalysisResult, DetailResult, Key, Period } from '../api/types';
 
@@ -138,13 +138,16 @@ export function DetailPage() {
                   </button>
                 </div>
 
-                {d.warnings.length > 0 && (
-                  <ul className="mt-3 space-y-1 rounded bg-amber-50 p-3 text-xs text-amber-800">
-                    {d.warnings.map((w, i) => (
-                      <li key={i}>• {w}</li>
-                    ))}
-                  </ul>
-                )}
+                {(() => {
+                  const visibleWarnings = filterVisibleWarnings(d.warnings);
+                  return visibleWarnings.length > 0 ? (
+                    <ul className="mt-3 space-y-1 rounded bg-amber-50 p-3 text-xs text-amber-800">
+                      {visibleWarnings.map((w, i) => (
+                        <li key={i}>• {w}</li>
+                      ))}
+                    </ul>
+                  ) : null;
+                })()}
               </div>
 
               {/* AI 분석 결과 (실패/unavailable 시에도 기존 재무 화면 유지) */}
