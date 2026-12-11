@@ -244,6 +244,14 @@ _COMPANY_SUBJECT_RE = re.compile(
     rf"(?:의\s*|\s+)(?:최근\s+)?(?P<subject>{_SUBJECT_TERM}"
     rf"(?:\s*(?:중심으로|와|과|및)\s*{_SUBJECT_TERM})*){_SUBJECT_TAIL}[?.!]*$", re.IGNORECASE
 )
+_FOLLOWUP_METRIC_RE = re.compile(
+    r"(?:(?:그럼|그러면|그렇다면|그리고)\s*[,，]?\s*)?"
+    r"(?:(?:(?P<pair>(?:그\s*)?두\s*(?:기업|회사)|둘)|"
+    r"(?:이|해당|방금(?:\s*본)?)\s*(?:기업|회사))(?:[의은는을를]\s*|\s+))?"
+    rf"(?:{_FILTER_KEY_ALT})(?:\s*(?:와|과|및)\s*(?:{_FILTER_KEY_ALT}))*"
+    rf"{_SUBJECT_TAIL}(?:\s*비교(?:\s*해)?(?:\s*(?:줘|주세요))?)?[?.!]*",
+    re.IGNORECASE,
+)
 _DETAIL_ACTION_RE = re.compile(
     r"(?:(?:분석|설명|요약|해석|진단|평가|보여|알려|조회)(?:\s*해)?(?:\s*(?:줘|주세요))?|"
     r"얼마(?:야|인가요)?|어때|괜찮아|변화|좀)$"
@@ -612,6 +620,35 @@ def _clean_company_token(raw: str) -> str:
     return _COMPANY_SUBJECT_RE.sub("", text).strip()
 
 
+def _plan_followup_metric(question: str, context: Context, period: Period) -> QueryPlan | None:
+    """지표 후속 질문을 현재 방의 단일 기업이나 직전 비교 두 기업에 연결한다."""
+    text = _COMPANY_TOKEN_PERIOD_RE.sub(" ", question).strip()
+    match = _FOLLOWUP_METRIC_RE.fullmatch(text)
+    if match is None:
+        return None
+
+    codes = tuple(context["corp_codes"])
+    if match["pair"] or _COMPARE_CUE_RE.search(text):
+        if context["last_intent"] != "COMPARE" or len(codes) != 2:
+            return _clarification("비교할 두 기업의 이름 또는 종목코드를 입력해 주세요.", period=period)
+        intent: Intent = "COMPARE"
+    else:
+        # 새 방의 초기 선택값이나 여러 기업 중 첫 번째를 직전 조회 기업으로 간주하지 않는다.
+        if context["last_intent"] not in ("DETAIL", "ANALYZE") or len(codes) != 1:
+            return _clarification("조회할 기업명 또는 종목코드를 입력해 주세요.", period=period)
+        intent = "ANALYZE" if _ANALYSIS_KW_RE.search(text) else "DETAIL"
+
+    return QueryPlan(
+        state="READY",
+        intent=intent,
+        search_request=None,
+        corp_codes=codes,
+        period=period,
+        needs_analysis=True,
+        message="",
+    )
+
+
 def _resolve_question_target(query: str, repository: DataRepository) -> CompanyResolution:
     """명시 코드나 정확한 이름을 확인하고, 미식별 이름에 한해 조사를 제거한다."""
     if code := _LABELED_CODE_RE.fullmatch(query):
@@ -779,6 +816,10 @@ class AgentRouter:
             return _clarification("해석하지 못한 수치 조건이 있습니다. 지표, 단위와 범위를 확인해 주세요.", period=period)
         if not filters and any(w in q for w in ("두 조건 모두", "모두 적용", "둘 다")):
             return _clarification("적용할 구체적인 재무 조건을 함께 입력해 주세요.", period=period)
+
+        # 기업을 생략한 지표 조회는 뒤쪽의 '알려 줄래' 같은 문구를 추세로 읽기 전에 처리한다.
+        if not filters and (followup := _plan_followup_metric(q, context, period)) is not None:
+            return followup
 
         trends, trend_error = _extract_trends(q)
         if trend_error:
