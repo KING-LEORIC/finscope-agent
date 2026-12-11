@@ -90,8 +90,9 @@ def test_fastapi_openapi_matches_contract_paths_operations_and_422_schema(
     assert "ValidationError" not in live_schemas
 
 
-def test_all_46_response_fixtures_match_contract_and_semantics() -> None:
-    """docs/contracts/responses/*.json 46개 전체가 스키마 및 의미 규칙을 통과한다."""
+def test_all_48_response_fixtures_match_contract_and_semantics() -> None:
+    """docs/contracts/responses/*.json 48개 전체가 스키마 및 의미 규칙을 통과한다."""
+    assert len(SCENARIOS) == 48
     responses_dir = CONTRACTS_DIR / "responses"
     for sc in SCENARIOS:
         body = json.loads(
@@ -252,3 +253,48 @@ def test_live_client_7_apis_conform_to_api_contract(client: TestClient) -> None:
         data = res.json()
         _validate_schema(model, data)
         check_semantics(model, data)
+
+
+def test_v8_context_negative_mutations_and_serialization(client: TestClient) -> None:
+    """v8.0 Context 부정 변이 6종 422 거부, 구버전 호환, 미설정 키 생략 및 stale search 차단을 검증한다."""
+    base_ctx = deepcopy(MOCK_EXAMPLES["agent_response"]["context"])
+    mutations = [
+        ("null period", lambda x: x.update(last_period=None)),
+        ("null search", lambda x: x.update(last_search=None)),
+        ("invalid period", lambda x: x.update(last_period="2025")),
+        ("search without period", lambda x: x.pop("last_period")),
+        ("missing filter field", lambda x: x["last_search"].pop("filters")),
+        ("pagination in context", lambda x: x["last_search"].update(page=1)),
+    ]
+    for label, fn in mutations:
+        mutated = deepcopy(base_ctx)
+        fn(mutated)
+        with pytest.raises(JsonSchemaValidationError):
+            _validate_schema("Context", mutated)
+        with pytest.raises(ValidationError):
+            schemas.Context.model_validate(mutated)
+        res = client.post(
+            "/api/v1/agent/query",
+            json={"question": "부채비율 50% 이하", "context": mutated},
+        )
+        assert res.status_code == 422, f"{label} must return 422"
+
+    # 구버전 Context(last_period/last_search 생략)는 200 정상 허용
+    legacy_res = client.post(
+        "/api/v1/agent/query",
+        json={
+            "question": "그럼 부채비율은?",
+            "context": {"corp_codes": ["00000001"], "last_intent": "DETAIL"},
+        },
+    )
+    assert legacy_res.status_code == 200
+    body = legacy_res.json()
+    assert "last_search" not in body["context"]
+    assert body["context"]["last_period"] == "current"
+    assert body["search"] is None and body["comparison"] is None
+
+    # 비-SEARCH 응답에 stale last_search가 포함되면 의미 검증이 차단한다.
+    stale_detail = deepcopy(MOCK_EXAMPLES["agent_detail_response"])
+    stale_detail["context"]["last_search"] = deepcopy(base_ctx["last_search"])
+    with pytest.raises(ValidationError):
+        schemas.AgentResponse.model_validate(stale_detail)
