@@ -149,25 +149,36 @@ def _value_lookup_result(
     lookup = plan.value_lookup
     assert lookup is not None
     company = detail.company
-    year_missing = lookup.requested_year is not None and lookup.requested_year != company.bsns_year
-    intro = (
-        f"현재 자료에서는 {company.corp_name}의 {lookup.requested_year}년 연간 "
-        f"{lookup.label}을 확인할 수 없습니다. "
-        if year_missing
-        else ""
-    )
+    report_period = lookup.period_in(company.bsns_year)
+    requested_year = lookup.requested_year
+    intro = ""
+    if requested_year is not None and report_period is None:
+        intro = (
+            f"현재 자료에서는 {company.corp_name}의 {requested_year}년 연간 "
+            "결산 자료를 확인할 수 없습니다."
+        )
+        # ‘올해’의 최신 결산 안내만 유지하고, 그 외 요청에는 다른 연도 지표를 붙이지 않는다.
+        if not (lookup.allow_latest_fallback and requested_year > company.bsns_year):
+            return ToolExecutionResult(
+                intent="DETAIL", status="PARTIAL", detail=detail, executed_tools=executed_tools,
+                message=intro, warnings=_collect_warnings(detail=detail),
+            )
+    period = report_period or plan.period
     point = next(
         (value for value in detail.accounts + detail.metrics
-         if (value.key, value.period) == (lookup.key, plan.period)),
+         if (value.key, value.period) == (lookup.key, period)),
         None,
     )
     report = f"{company.bsns_year}년 사업보고서"
+    # 전기·전전기 값의 결산 연도를 자료를 담은 사업보고서의 연도와 함께 표시한다.
+    if report_period in ("previous", "two_back"):
+        report += f"에 수록된 {requested_year}년 결산"
     if point is not None and point.period_label:
         report += f"({point.period_label})"
     if point is None or point.status != "OK" or point.value is None or not point.evidence_ids:
         return ToolExecutionResult(
             intent="DETAIL", status="PARTIAL", detail=detail, executed_tools=executed_tools,
-            message=f"{intro}{report}에서도 요청한 {lookup.label} 수치와 근거를 확인할 수 없습니다.",
+            message=f"{intro} {report}에서 요청한 {lookup.label} 수치와 근거를 확인할 수 없습니다.".strip(),
             warnings=_collect_warnings(detail=detail),
         )
 
@@ -177,23 +188,23 @@ def _value_lookup_result(
         if point.unit == "%"
         else f"{point.value:,f}{'원' if point.unit == 'KRW' else ' ' + point.unit}"
     )
-    source = f"조회 가능한 최신 {report}" if year_missing else report
+    source = f"조회 가능한 최신 {report}" if intro else report
     sentence = (
         f"{source} 기준 {company.corp_name}의 {basis} {lookup.label} 값은 "
         f"{formatted_value}입니다."
     )
     # 기존 근거 패널에 해당 지표의 ID만 전달해 금액과 비율 모두 원본을 열 수 있게 한다.
     analysis = AnalysisResult(
-        mode="fallback", corp_codes=(company.corp_code,), period=plan.period,
+        mode="fallback", corp_codes=(company.corp_code,), period=period,
         summary="요청 지표의 공시 근거를 확인할 수 있습니다.",
         sections=(AnalysisSection(lookup.label, sentence, point.evidence_ids),),
         warnings=_collect_warnings(detail=detail, extra=(UNIT_WARNING,)),
     )
     return ToolExecutionResult(
-        intent="DETAIL", status="PARTIAL" if year_missing else "OK",
+        intent="DETAIL", status="PARTIAL" if intro else "OK",
         detail=detail, analysis=analysis, executed_tools=executed_tools,
         warnings=_collect_warnings(detail=detail, analysis=analysis),
-        message=f"{intro}{sentence}",
+        message=f"{intro} {sentence}".strip(),
     )
 
 
