@@ -11,8 +11,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     ValidationError,
     WithJsonSchema,
+    model_serializer,
     model_validator,
 )
 
@@ -425,14 +427,100 @@ class AnalysisResult(StrictModel):
         return self
 
 
-class Context(StrictModel):
-    corp_codes: list[CorpCode] = Field(min_length=0, max_length=5)
-    last_intent: Intent | None
+class ContextSearch(StrictModel):
+    """후속 질문 문맥에 저장하는 직전 검색 조건 요약 (6개 필드 모두 필수).
+
+    period, page, page_size는 제외해 유입 시 extra='forbid'로 422를 반환한다.
+    """
+
+    query: Annotated[str, Field(max_length=100)]
+    currency: Currency
+    fs_div: FsDiv | None
+    filters: list[Filter] = Field(max_length=10)
+    trends: list[Trend] = Field(max_length=2)
+    sort: Sort
 
     @model_validator(mode="after")
-    def _validate_unique_codes(self) -> "Context":
-        _ensure_unique(self.corp_codes, "corp_codes")
+    def _validate_context_search(self) -> "ContextSearch":
+        check_semantics("ContextSearch", self.model_dump(mode="python"))
         return self
+
+    def to_internal(self) -> internal_models.ContextSearch:
+        """HTTP ContextSearch를 내부 TypedDict로 변환한다."""
+        return {
+            "query": self.query,
+            "currency": self.currency,
+            "fs_div": self.fs_div,
+            "filters": [{"key": f.key, "op": f.op, "value": f.value} for f in self.filters],
+            "trends": [{"key": t.key, "direction": t.direction} for t in self.trends],
+            "sort": {"key": self.sort.key, "direction": self.sort.direction},
+        }
+
+
+def _customize_context_schema(schema: dict[str, Any]) -> None:
+    """Context JSON Schema에서 선택 필드의 null 타입을 제거하고 dependentRequired를 명시한다."""
+    props = schema.get("properties", {})
+    for field_name in ("last_period", "last_search"):
+        prop = props.get(field_name)
+        if isinstance(prop, dict):
+            prop.pop("default", None)
+            if "anyOf" in prop:
+                non_null = [item for item in prop["anyOf"] if item != {"type": "null"}]
+                if len(non_null) == 1:
+                    props[field_name] = non_null[0]
+    schema["dependentRequired"] = {"last_search": ["last_period"]}
+
+
+class Context(StrictModel):
+    """채팅방별 누적 후속 질문 문맥.
+
+    last_period와 last_search는 생략 가능하나 명시적 null 입력은 422로 거부하며,
+    직렬화 시 미설정 키 자체를 생략한다.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        json_schema_extra=_customize_context_schema,
+    )
+
+    corp_codes: list[CorpCode] = Field(min_length=0, max_length=5)
+    last_intent: Intent | None
+    last_period: Period | None = None
+    last_search: ContextSearch | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_null_optional_context_fields(cls, data: Any) -> Any:
+        # 구버전 호환을 위해 키 생략은 허용하되, 명시적 null 입력은 계약 위반(422)으로 거부한다.
+        if isinstance(data, dict):
+            if "last_period" in data and data["last_period"] is None:
+                raise ValueError("last_period는 생략할 수 있지만 null은 허용되지 않습니다.")
+            if "last_search" in data and data["last_search"] is None:
+                raise ValueError("last_search는 생략할 수 있지만 null은 허용되지 않습니다.")
+        return data
+
+    @model_validator(mode="after")
+    def _validate_context_contract(self) -> "Context":
+        _ensure_unique(self.corp_codes, "corp_codes")
+        # dependentRequired: 검색 조건만 단독으로 존재하면 기간 해석 기준이 모호해진다.
+        if self.last_search is not None and self.last_period is None:
+            raise ValueError("last_search가 있으면 last_period가 필수입니다.")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_unset_optional_fields(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        # 라우트에 response_model_exclude_none=True를 쓰면 AgentResponse.search: null 등
+        # 필수 null 필드까지 사라지므로, Context 전용 serializer로 미설정 선택 키만 생략한다.
+        data: dict[str, Any] = handler(self)
+        if self.last_period is None:
+            data.pop("last_period", None)
+        if self.last_search is None:
+            data.pop("last_search", None)
+        return data
 
 
 def _strip_null_from_context_schema(schema: dict[str, Any]) -> None:
@@ -468,12 +556,18 @@ class AgentRequest(StrictModel):
         return self
 
     def to_internal(self) -> internal_models.AgentRequest:
+        """HTTP AgentRequest를 내부 TypedDict로 변환한다 (선택 문맥 필드 손실 없이 보존)."""
         req: internal_models.AgentRequest = {"question": self.question}
         if self.context is not None:
-            req["context"] = {
+            ctx: internal_models.Context = {
                 "corp_codes": list(self.context.corp_codes),
                 "last_intent": self.context.last_intent,
             }
+            if self.context.last_period is not None:
+                ctx["last_period"] = self.context.last_period
+            if self.context.last_search is not None:
+                ctx["last_search"] = self.context.last_search.to_internal()
+            req["context"] = ctx
         return req
 
 
@@ -645,10 +739,24 @@ def to_wire_analysis_section(sec: internal_models.AnalysisSection) -> AnalysisSe
 
 
 def to_wire_context(ctx: internal_models.Context) -> Context:
-    return Context(
-        corp_codes=list(ctx["corp_codes"]),
-        last_intent=ctx["last_intent"],
-    )
+    """내부 Context를 HTTP wire Context 모델로 변환한다 (미설정 키는 None 전달 대신 생략)."""
+    kwargs: dict[str, Any] = {
+        "corp_codes": list(ctx["corp_codes"]),
+        "last_intent": ctx["last_intent"],
+    }
+    if "last_period" in ctx:
+        kwargs["last_period"] = ctx["last_period"]
+    if "last_search" in ctx:
+        ls = ctx["last_search"]
+        kwargs["last_search"] = ContextSearch(
+            query=ls["query"],
+            currency=ls["currency"],
+            fs_div=ls["fs_div"],
+            filters=[Filter(key=f["key"], op=f["op"], value=f["value"]) for f in ls["filters"]],
+            trends=[Trend(key=t["key"], direction=t["direction"]) for t in ls["trends"]],
+            sort=Sort(key=ls["sort"]["key"], direction=ls["sort"]["direction"]),
+        )
+    return Context(**kwargs)
 
 
 def _build_detail_result(detail: internal_models.DetailResult) -> DetailResult:
