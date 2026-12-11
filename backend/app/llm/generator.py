@@ -35,6 +35,7 @@ from app.llm.prompts import (
     ANALYSIS_NEUTRAL_TITLE,
     build_analysis_messages,
     build_analysis_schema,
+    build_detail_relationship_schema,
 )
 
 _LABELS: dict[Key, str] = {
@@ -180,6 +181,28 @@ class _MetricChange:
     selected: Value
     delta: Decimal
 
+    @property
+    def direction(self) -> str:
+        """표시용 반올림을 하기 전의 차이로 방향을 결정한다."""
+        if self.delta > 0:
+            return "increase"
+        if self.delta < 0:
+            return "decrease"
+        return "unchanged"
+
+    def prompt_value(self) -> dict[str, object]:
+        """모델에 비교 기간과 검증된 값, 변화 방향을 함께 전달한다."""
+        return {
+            "key": self.selected.key,
+            "label": _LABELS[self.selected.key],
+            "previous_period": self.previous.period,
+            "previous_value": self.previous.value,
+            "selected_value": self.selected.value,
+            "unit": self.selected.unit,
+            "delta": self.delta,
+            "direction": self.direction,
+        }
+
 
 class DefaultReportGenerator:
     """검증된 상세 결과만 입력받는 공통 ReportGenerator 구현."""
@@ -200,6 +223,7 @@ class DefaultReportGenerator:
         comparison_summary = ""
         missing_comparison_values = False
         detail_facts: tuple[_Fact, ...] = ()
+        detail_pairs: dict[_Fact, tuple[_MetricChange, _MetricChange]] = {}
         detail_summary = _DETAIL_CHANGE_SUMMARY
         detail_gaps: tuple[AnalysisSection, ...] = ()
         requested = _requested_keys(question)
@@ -251,7 +275,7 @@ class DefaultReportGenerator:
             ):
                 detail = result.companies[0]
                 if prior is not None:
-                    detail_facts, detail_gaps = _detail_change_facts(
+                    detail_facts, detail_gaps, detail_pairs = _detail_change_facts(
                         detail, prior, period, requested
                     )
                 elif not question.strip():
@@ -290,21 +314,52 @@ class DefaultReportGenerator:
 
         warnings[UNIT_WARNING] = None
         if facts and self._llm_client is not None and monotonic() < deadline:
-            schema = build_analysis_schema(facts)
+            # 관계 해석에는 요청 범위에 속하고 두 기간을 검증한 지표 쌍만 전달한다.
+            relationship_facts = {
+                fact_id: fact
+                for fact_id, fact in facts.items()
+                if fact in detail_pairs and fact in scoped_facts
+            }
+            if relationship_facts:
+                schema = build_detail_relationship_schema(relationship_facts)
+                prompt_facts = [
+                    {
+                        "fact_id": fact_id,
+                        "corp_code": fact.corp_code,
+                        "period": fact.period,
+                        "title": fact.title,
+                        "metrics": [change.prompt_value() for change in detail_pairs[fact]],
+                    }
+                    for fact_id, fact in relationship_facts.items()
+                ]
+            else:
+                schema = build_analysis_schema(facts)
+                prompt_facts = [
+                    {"fact_id": fact_id, **asdict(fact)} for fact_id, fact in facts.items()
+                ]
             messages = build_analysis_messages(
                 question,
                 period,
-                [
-                    {"fact_id": fact_id, **asdict(fact)}
-                    for fact_id, fact in facts.items()
-                ],
+                prompt_facts,
                 search_total=result.search_total,
+                detail_relationships=bool(relationship_facts),
             )
             try:
                 payload = self._llm_client.complete_json(messages, schema, deadline)
                 if monotonic() >= deadline:
                     raise LLMTimeoutError("분석 응답이 요청 기한을 넘겼습니다.")
-                summary, sections, used_facts = _validate_report(payload, schema, facts)
+                interpretations = {}
+                if relationship_facts:
+                    interpretations = _validate_detail_relationships(
+                        payload, schema, relationship_facts, detail_pairs
+                    )
+                    summary, sections, used_facts = (
+                        detail_summary,
+                        (),
+                        tuple(interpretations),
+                    )
+                else:
+                    summary, sections, used_facts = _validate_report(payload, schema, facts)
                 if not set(used_facts).issubset(scoped_facts):
                     raise LLMInvalidOutputError(
                         "분석 응답에 요청 범위 밖의 사실이 포함되어 있습니다."
@@ -316,9 +371,9 @@ class DefaultReportGenerator:
                 pass
             else:
                 if detail_facts:
-                    # 모델은 검증된 사실의 강조 순서를 고른다. 나머지 항목과 근거는 서버가 채운다.
+                    # 검증된 해석을 먼저 표시하고 나머지 항목과 근거는 서버가 채운다.
                     sections = _detail_sections(
-                        (*used_facts, *detail_facts), detail_gaps, question
+                        (*used_facts, *detail_facts), detail_gaps, question, interpretations
                     )
                     summary = detail_summary
                 elif detail_gaps:
@@ -378,13 +433,18 @@ class DefaultReportGenerator:
 
 def _detail_change_facts(
     detail: DetailResult, prior: Period, period: Period, requested: set[Key]
-) -> tuple[tuple[_Fact, ...], tuple[AnalysisSection, ...]]:
+) -> tuple[
+    tuple[_Fact, ...],
+    tuple[AnalysisSection, ...],
+    dict[_Fact, tuple[_MetricChange, _MetricChange]],
+]:
     """검증된 두 기간에서 기업 상세가 해석할 수 있는 항목을 구성한다."""
     values = {
         (point.key, point.period): point for point in detail.accounts + detail.metrics
     }
     facts = []
     gaps = []
+    pairs = {}
     groups = tuple((_LABELS[key], (key,)) for key in sorted(requested)) if requested else _DETAIL_CHANGE_GROUPS
     for title, keys in groups:
         changes = []
@@ -418,19 +478,21 @@ def _detail_change_facts(
                 for ref in point.evidence_ids
             )
         )
-        facts.append(
-            _Fact(
-                detail.company.corp_code,
-                period,
-                changes[0].selected.key,
-                ", ".join(str(change.delta) for change in changes),
-                None,
-                evidence,
-                title,
-                " ".join(sentences).strip(),
-            )
+        fact = _Fact(
+            detail.company.corp_code,
+            period,
+            changes[0].selected.key,
+            ", ".join(str(change.delta) for change in changes),
+            None,
+            evidence,
+            title,
+            " ".join(sentences).strip(),
         )
-    return tuple(facts), tuple(gaps)
+        facts.append(fact)
+        # 각 변화는 연속 기수 검증을 거쳤다. 두 지표의 선택 기수도 같아야 쌍으로 해석한다.
+        if len(changes) == 2 and _same_change_period(*changes):
+            pairs[fact] = (changes[0], changes[1])
+    return tuple(facts), tuple(gaps), pairs
 
 
 def _oldest_detail_facts(detail: DetailResult) -> tuple[_Fact, ...]:
@@ -501,11 +563,16 @@ def _format_report_amount(value: Decimal, unit: str) -> str:
     return f"{sign}{' '.join(parts)}원"
 
 
-def _change_relationship(first: _MetricChange, second: _MetricChange) -> str:
-    """같은 기수의 두 지표가 함께 움직였는지 서술하고 외부 원인은 다루지 않는다."""
-    if normalize_period_label(first.selected.period_label) != normalize_period_label(
+def _same_change_period(first: _MetricChange, second: _MetricChange) -> bool:
+    """독립적으로 검증한 두 지표가 같은 회계 기수 쌍을 쓰는지 확인한다."""
+    return normalize_period_label(first.selected.period_label) == normalize_period_label(
         second.selected.period_label
-    ):
+    )
+
+
+def _change_relationship(first: _MetricChange, second: _MetricChange) -> str:
+    """같은 기수의 두 지표가 함께 움직였는지 대체 응답에 표시한다."""
+    if not _same_change_period(first, second):
         return "두 지표의 기수 기준이 달라 변화 방향을 함께 판단하기 어렵습니다."
     if not first.delta or not second.delta:
         return ""  # 보합인 지표의 방향은 위 개별 문장에서 설명한다.
@@ -514,11 +581,17 @@ def _change_relationship(first: _MetricChange, second: _MetricChange) -> str:
 
 
 def _detail_sections(
-    facts: tuple[_Fact, ...], gaps: tuple[AnalysisSection, ...], question: str
+    facts: tuple[_Fact, ...],
+    gaps: tuple[AnalysisSection, ...],
+    question: str,
+    interpretations: dict[_Fact, str] | None = None,
 ) -> tuple[AnalysisSection, ...]:
     """선택된 사실을 먼저 배치하고 각 섹션의 근거와 비교 불가 안내를 보존한다."""
+    interpretations = interpretations or {}
     sections = [
-        AnalysisSection(fact.title, fact.sentence, fact.evidence_ids)
+        AnalysisSection(
+            fact.title, interpretations.get(fact, fact.sentence), fact.evidence_ids
+        )
         for fact in dict.fromkeys(facts)
     ]
     if "원인" in question or "때문" in question:
@@ -909,10 +982,7 @@ def _validate_report(
     payload: dict[str, Any], schema: dict[str, Any], facts: dict[str, _Fact]
 ) -> tuple[str, tuple[AnalysisSection, ...], tuple[_Fact, ...]]:
     """형식과 전체 문장을 검증하고 참조 ID를 실제 근거 ID로 치환한다."""
-    try:
-        Draft202012Validator(schema).validate(payload)
-    except ValidationError:
-        raise LLMInvalidOutputError("분석 응답 구조가 올바르지 않습니다.") from None
+    _validate_output_schema(payload, schema)
     if not payload["sections"]:
         raise LLMInvalidOutputError("분석 응답에 검증할 섹션이 없습니다.")
 
@@ -942,6 +1012,76 @@ def _validate_report(
     ) and not _referenced_ids(summary, used):
         raise LLMInvalidOutputError("분석 요약에 근거가 없습니다.")
     return summary, tuple(sections), tuple(used.values())
+
+
+def _validate_output_schema(payload: dict[str, Any], schema: dict[str, Any]) -> None:
+    """모델 응답을 읽기 전에 항목과 허용된 값의 범위를 확인한다."""
+    try:
+        Draft202012Validator(schema).validate(payload)
+    except ValidationError:
+        raise LLMInvalidOutputError("분석 응답 구조가 올바르지 않습니다.") from None
+
+
+def _validate_detail_relationships(
+    payload: dict[str, Any],
+    schema: dict[str, Any],
+    facts: dict[str, _Fact],
+    pairs: dict[_Fact, tuple[_MetricChange, _MetricChange]],
+) -> dict[_Fact, str]:
+    """현재 요청의 지표 쌍과 일치하는 해석만 근거가 연결된 문장으로 변환한다."""
+    _validate_output_schema(payload, schema)
+    interpretations = {}
+    for claim in payload["claims"]:
+        # 요청별 ID에 기업과 기수가 묶여 있다. 모델이 반환한 ID로 원본 지표만 다시 읽는다.
+        fact = facts[claim["fact_id"]]
+        first, second = pairs[fact]
+        relationship = _relationship_type(first.direction, second.direction)
+        if (
+            fact in interpretations
+            or claim["first_direction"] != first.direction
+            or claim["second_direction"] != second.direction
+            or claim["relationship"] != relationship
+        ):
+            raise LLMInvalidOutputError("지표 해석이 검증된 변화 방향과 일치하지 않습니다.")
+        interpretations[fact] = " ".join(
+            (
+                _relationship_sentence(fact.title, first, second, relationship),
+                _metric_change_sentence(first),
+                _metric_change_sentence(second),
+            )
+        )
+    return interpretations
+
+
+def _relationship_type(first: str, second: str) -> str:
+    """검증된 방향에서 두 지표의 관계를 계산한다."""
+    if first == second:
+        return "both_unchanged" if first == "unchanged" else "same_direction"
+    return "one_unchanged" if "unchanged" in (first, second) else "opposite_direction"
+
+
+def _relationship_sentence(
+    title: str, first: _MetricChange, second: _MetricChange, relationship: str
+) -> str:
+    """지표 방향을 주제와 연결하되 관계의 외부 원인을 단정하지 않는다."""
+    subjects = {
+        "성장과 수익성": "매출 규모와 영업 수익성",
+        "이익과 현금흐름": "영업이익과 영업 현금 창출",
+        "부채와 유동성": "부채 부담과 단기 유동성",
+    }
+    subject = subjects[title]
+    interpretations = {
+        "same_direction": f"{subject}의 변화 방향이 같았습니다.",
+        "opposite_direction": f"{subject}의 변화 방향이 서로 달랐습니다.",
+        "one_unchanged": f"{subject} 중 한 지표만 달라졌습니다.",
+        "both_unchanged": f"{subject} 모두 변화가 없었습니다.",
+    }
+    directions = {"increase": "증가했", "decrease": "감소했", "unchanged": "그대로였"}
+    first_label, second_label = _LABELS[first.selected.key], _LABELS[second.selected.key]
+    return (
+        f"{_PERIOD_NAMES[first.previous.period]} 대비 {first_label}은 {directions[first.direction]}고 "
+        f"{second_label}은 {directions[second.direction]}습니다. {interpretations[relationship]}"
+    )
 
 
 def _referenced_ids(text: str, allowed: dict[str, _Fact]) -> set[str]:
