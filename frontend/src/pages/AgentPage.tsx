@@ -271,7 +271,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
         }
       >
         {theme !== 'e' && historyOpen && (
-          <aside className={`fs-card space-y-3 p-3.5 lg:sticky ${theme === 'd' ? 'lg:top-20' : 'lg:top-28'}`}>
+          <aside className={`fs-card space-y-3 p-3.5 lg:sticky lg:top-28`}>
             <div className="flex items-center justify-between border-b pb-2" style={{ borderColor: 'var(--fs-border)' }}>
               <span className="text-xs font-bold">채팅 기록 ({sessions.length})</span>
               <button
