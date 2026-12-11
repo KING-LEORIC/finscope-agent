@@ -17,7 +17,7 @@ import { type DisplayScale, SCALE_OPTIONS, getSavedDisplayScale, saveDisplayScal
 import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
 
 /**
-- 시안 A~E의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 새 채팅으로 질의를 실행하는 기업 탐색 페이지
+ * 시안 A~E의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 새 채팅으로 질의를 실행하는 기업 탐색 페이지
  */
 
 type ExplorePageProps = {
@@ -41,7 +41,7 @@ const QUICK_PROMPTS = [
 ];
 
 /**
-- 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 질문을 입력하면 즉시 /agent로 연결해 주는 코파일럿 패널
+ * 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 질문을 입력하면 즉시 /agent로 연결해 주는 코파일럿 패널
  */
 function CopilotSidePanel({
   selectedCodes,
@@ -111,7 +111,7 @@ function CopilotSidePanel({
 }
 
 /**
-- 시안 A~E 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
+ * 시안 A~E 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -141,7 +141,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   }, [runSearch]);
 
   /**
-- 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 새 채팅으로 자동 질의 실행
+   * 탐색 화면에서 AI 질문을 입력·클릭하면 즉시 /agent 화면으로 이동해 새 채팅으로 자동 질의 실행
    */
   const goToAgentWithQuestion = (rawQuestion: string) => {
     const trimmed = rawQuestion.trim();
@@ -177,6 +177,10 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const isRefreshing = state.kind === 'loading' && lastData !== null;
   const viewKind: RequestViewKind = displayData ? pageState(displayData) : state.kind;
   const totalPages = displayData ? Math.max(1, Math.ceil(displayData.total / displayData.page_size)) : 1;
+  // 백엔드가 medians를 제공하면 극단값 왜곡을 피하기 위해 중간값을 우선 표시하고, 미제공 시 기존 averages로 폴백
+  const hasMedians = Boolean(displayData?.medians?.length);
+  const summaryStats = displayData ? (hasMedians ? displayData.medians! : displayData.averages) : [];
+  const summarySuffix = hasMedians ? '중간값' : '평균';
 
   const scaleToggle = (
     <div
@@ -441,10 +445,12 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                         </p>
                       </div>
 
-                      {displayData.averages.slice(0, 3).map((avg, idx) => (
-                        <div key={avg.key} className="fs-card p-5">
+                      {summaryStats.slice(0, 3).map((stat, idx) => (
+                        <div key={stat.key} className="fs-card p-5">
                           <div className="flex items-center justify-between">
-                            <p className="fs-muted text-xs font-medium">{METRIC_LABELS[avg.key]} 평균</p>
+                            <p className="fs-muted text-xs font-medium">
+                              {METRIC_LABELS[stat.key]} {summarySuffix}
+                            </p>
                             <span
                               className={`h-2 w-2 rounded-full ${
                                 idx === 0 ? 'bg-emerald-500' : idx === 1 ? 'bg-amber-500' : 'bg-indigo-500'
@@ -452,22 +458,24 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                             />
                           </div>
                           <p className="fs-num mt-2 font-mono text-3xl font-extrabold">
-                            {avg.value !== null ? `${avg.value}%` : 'N/A'}
+                            {stat.value !== null ? `${stat.value}%` : 'N/A'}
                           </p>
-                          <p className="fs-muted mt-2 text-[11px]">유효 표본 {avg.count}건</p>
+                          <p className="fs-muted mt-2 text-[11px]">유효 표본 {stat.count}건</p>
                         </div>
                       ))}
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                      {displayData.averages.slice(3).map((avg) => (
-                        <div key={avg.key} className="fs-card flex items-center justify-between px-4 py-3">
+                      {summaryStats.slice(3).map((stat) => (
+                        <div key={stat.key} className="fs-card flex items-center justify-between px-4 py-3">
                           <div>
-                            <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
-                            <p className="fs-muted text-[11px]">유효 표본 {avg.count}건</p>
+                            <p className="fs-muted text-xs">
+                              {METRIC_LABELS[stat.key]} {summarySuffix}
+                            </p>
+                            <p className="fs-muted text-[11px]">유효 표본 {stat.count}건</p>
                           </div>
                           <p className="fs-num font-mono text-lg font-bold">
-                            {avg.value !== null ? `${avg.value}%` : 'N/A'}
+                            {stat.value !== null ? `${stat.value}%` : 'N/A'}
                           </p>
                         </div>
                       ))}
@@ -485,13 +493,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-                      {displayData.averages.map((avg) => (
-                        <div key={avg.key} className="fs-card p-3.5">
-                          <p className="fs-muted text-xs">{METRIC_LABELS[avg.key]} 평균</p>
-                          <p className="fs-num mt-1 font-mono text-base font-bold">
-                            {avg.value !== null ? `${avg.value}%` : 'N/A'}
+                      {summaryStats.map((stat) => (
+                        <div key={stat.key} className="fs-card p-3.5">
+                          <p className="fs-muted text-xs">
+                            {METRIC_LABELS[stat.key]} {summarySuffix}
                           </p>
-                          <p className="fs-muted text-[11px]">유효 표본 {avg.count}건</p>
+                          <p className="fs-num mt-1 font-mono text-base font-bold">
+                            {stat.value !== null ? `${stat.value}%` : 'N/A'}
+                          </p>
+                          <p className="fs-muted text-[11px]">유효 표본 {stat.count}건</p>
                         </div>
                       ))}
                     </div>
@@ -602,5 +612,5 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
 }
 
 /**
-- 시안 E까지 확장된 스튜디오 UI와 일원화된 Agent 직행 연결을 제공하는 기업 탐색 페이지
+ * 시안 E까지 확장된 스튜디오 UI와 일원화된 Agent 직행 연결을 제공하는 기업 탐색 페이지
  */
