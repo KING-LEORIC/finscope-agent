@@ -27,9 +27,9 @@ type LayoutProps = {
 
 const THEME_OPTIONS: Array<{ id: DesignTheme; label: string }> = [
   { id: 'a', label: '시안 A · 핀테크' },
-  { id: 'b', label: '시안 B · AI 코파일럿' },
-  { id: 'c', label: '시안 C · AI 커맨드' },
-  { id: 'd', label: '시안 D · AI 스튜디오' },
+  { id: 'b', label: '시안 B · 다크 터미널' },
+  { id: 'c', label: '시안 C · 에메랄드 웰스' },
+  { id: 'd', label: '시안 D · 코퍼 에디토리얼' },
   { id: 'e', label: '시안 E · 사이드바 채팅' },
 ];
 
@@ -59,8 +59,7 @@ export function Layout({ selectedCount }: LayoutProps) {
   const [activeChatId, setActiveChatId] = useState<string | null>(() => getActiveSessionId());
 
   useEffect(() => {
-    // 시안 E는 시안 D의 디자인 토큰(data-theme="d")을 공유
-    document.documentElement.setAttribute('data-theme', theme === 'e' ? 'd' : theme);
+    document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('finsight_theme', theme);
   }, [theme]);
 
@@ -111,8 +110,8 @@ export function Layout({ selectedCount }: LayoutProps) {
     </div>
   );
 
-  // 시안 D/E: 좌측 사이드바를 뷰포트 높이(h-screen sticky)에 고정하고, 시안 E에서는 새 채팅·최근 채팅 목록을 함께 표시
-  if (theme === 'd' || theme === 'e') {
+  // 시안 E: 좌측 사이드바를 뷰포트 높이(h-screen sticky)에 고정하고, 새 채팅·최근 채팅 목록을 함께 표시
+  if (theme === 'e') {
     return (
       <div className="flex min-h-screen" style={{ backgroundColor: 'var(--fs-bg-page)', color: 'var(--fs-text-main)' }}>
         <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col justify-between bg-[#0e1526] p-4 text-slate-200 lg:flex">
