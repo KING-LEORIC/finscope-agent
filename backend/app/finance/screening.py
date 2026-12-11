@@ -54,7 +54,9 @@ def build_index(repository: DataRepository) -> ScreenIndex:
     )
 
 
-def search(index: ScreenIndex, request: SearchRequest) -> SearchResult:
+def search(
+    index: ScreenIndex, request: SearchRequest, *, rank_only: bool = False
+) -> SearchResult:
     """정규 검색 요청을 받아 전체 집계와 요청 페이지의 행을 반환한다."""
     query = request["query"].strip().casefold()
     query_is_code = _CODE_QUERY.fullmatch(query) is not None
@@ -92,6 +94,20 @@ def search(index: ScreenIndex, request: SearchRequest) -> SearchResult:
             excluded_missing += 1
         elif decision:
             rank = company.corp_name if sort_key == "corp_name" else amounts[sort_key]
+            # 순위 요청은 선택 기간에 값과 출처가 모두 있는 기업만 집계·페이지 분할에 포함한다.
+            if (
+                rank_only
+                and sort_key != "corp_name"
+                and (
+                    rank is None
+                    or not any(
+                        point.key == sort_key and point.evidence_ids
+                        for point in row.values
+                    )
+                )
+            ):
+                excluded_missing += 1
+                continue
             matches.append((rank, row))
             warnings.update(dict.fromkeys(detail.warnings))
 
