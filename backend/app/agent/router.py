@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from app.core import schemas
+from app.core.english_finance import english_search_request
 from app.core.errors import CompanyNotFoundError, LLMError
 from app.core.internal_models import (
     CompanyRef,
@@ -92,7 +93,8 @@ LLM_PLAN_SCHEMA: dict[str, Any] = {
 
 _UNSUPPORTED_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
-        r"(주가|시세|시가총액|목표주가|배당수익률|\bper\b|\bpbr\b|"
+        # 영어의 per cent는 주가수익비율(PER) 표기가 아니다.
+        r"(주가|시세|시가총액|목표주가|배당수익률|\bper\b(?!\s+cent\b)|\bpbr\b|"
         r"매수\s*추천|매도\s*추천|투자\s*추천|종목\s*추천|사야|팔아야)",
         re.IGNORECASE,
     ),
@@ -134,7 +136,10 @@ _VERIFIED_COMPANY_ALIASES = {
     "엘지전자": "066570", "엘지화학": "051910", "기아차": "000270",
     "한전": "015760", "한국전력": "015760", "kt": "030200", "kt&g": "033780",
     "포스코퓨처엠": "003670", "posco퓨처엠": "003670", "포스코홀딩스": "005490",
-    "엔씨소프트": "036570",
+    "엔씨소프트": "036570", "samsung electronics": "005930", "hyundai motor": "005380",
+    "hyundai motor company": "005380", "kia": "000270", "sk hynix": "000660",
+    "naver": "035420", "lg electronics": "066570", "korean air": "003490",
+    "lg chem": "051910", "korea electric power": "015760", "celltrion": "068270",
 }
 # 이 이름들은 상장 법인과 그룹에 모두 쓰인다. 종목코드 입력과 계열사 정식명은 그대로 확정한다.
 _GROUP_NAMES = frozenset({"sk", "gs", "두산", "cj", "한화", "신세계", "db", "lg", "hd현대"})
@@ -281,6 +286,19 @@ _SORT_CUE_RE = re.compile(
 )
 _RANK_COUNT_RE = re.compile(
     r"(?:상위|하위|\btop)\s*(\d+)|(?:\s|^)(\d+)\s*(?:개(?!\s*(?:기수|기간|년|월|분기))|곳|건|명|위\s*까지)",
+    re.IGNORECASE,
+)
+_ENGLISH_UNSUPPORTED = re.compile(
+    r"\b(?:stock prices?|share prices?|market cap(?:italization)?|price targets?|target prices?|"
+    r"stock recommendations?|investment advice|dividend yield|latest news|quarterly|last quarter|"
+    r"which stock should i buy|should i (?:buy|sell))\b", re.IGNORECASE,
+)
+_ENGLISH_OR_SEARCH = re.compile(
+    r"\b(?:companies|firms|stocks|businesses)\b.*\b(?:with|where|have|whose)\b.*\bor\b",
+    re.IGNORECASE,
+)
+_ENGLISH_QUESTION_HEAD = re.compile(
+    r"^(?:please\s+)?(?:show|tell|give|find|list|screen|which|what|compare|explain|analyze|how)\b",
     re.IGNORECASE,
 )
 
@@ -757,7 +775,7 @@ class AgentRouter:
             return _clarification("질문을 1~1000자 이내로 입력해 주세요.")
 
         q = unicodedata.normalize("NFKC", question.strip())
-        for pat in _UNSUPPORTED_PATTERNS:
+        for pat in (*_UNSUPPORTED_PATTERNS, _ENGLISH_UNSUPPORTED):
             if pat.search(q):
                 result = _unsupported(
                     "요청하신 주가·투자 추천·범위 외 기간 또는 허용되지 않은 작업은 지원하지 않습니다."
@@ -800,6 +818,13 @@ class AgentRouter:
 
         일치하는 규칙이 없으면 None을 반환해 LLM 해석으로 넘길 수 있게 한다.
         """
+        # 영어 조건은 원문 숫자와 연산자를 읽고, 지원하는 절 전체가 일치할 때만 확정한다.
+        if english_request := english_search_request(q):
+            return QueryPlan("READY", "SEARCH", english_request, (), english_request["period"], False, "")
+        if _ENGLISH_OR_SEARCH.search(q):
+            return _clarification("검색은 동시에 만족하는 조건만 지원합니다. 적용할 조건을 지정해 주세요.")
+        if _ENGLISH_QUESTION_HEAD.search(q) and not re.search(r"[가-힣]", q):
+            return None  # 영어 상세·비교의 종목코드를 한글 상세 규칙이 먼저 확정하지 않게 한다.
         period = _extract_period(q)
         if _RELATIVE_YEAR_RE.search(q):
             return _clarification("회계연도를 당기·전기·전전기 중에서 지정해 주세요.", period=period)
@@ -989,7 +1014,14 @@ class AgentRouter:
                 "content": (
                     "FinSight AI 질의 계획기. 허용 의도는 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED만 사용한다. "
                     "기업명은 company_queries에 문자열로 반환한다. "
-                    "검색 계획에만 search_request를 채우고, 선택하지 않은 조건은 기본값이나 빈 배열을 사용한다."
+                    "검색 계획에만 search_request를 채우고, 선택하지 않은 조건은 기본값이나 빈 배열을 사용한다. "
+                    "search_request.query는 명시된 기업명이나 코드 전용이다. 기업을 지정하지 않은 스크리닝은 query가 빈 문자열이다. "
+                    "회사·지표·조건 문구를 query에 통째로 복사하지 않는다. 지표 임계값은 퍼센트 숫자를 그대로 쓴다. "
+                    "예: debt ratio under 50 percent means key debt_ratio, op lt, value 50. "
+                    "under/below는 lt, at most는 lte, over/above는 gt, at least는 gte다. "
+                    "기준이 모호하거나 조건을 하나라도 적용할 수 없으면 NEED_CLARIFICATION으로 반환한다. "
+                    "영어 회사명은 company_queries에 그대로 쓰고, fiscal period 표현은 period에 반영한다. "
+                    "영어의 단순 지표 숫자 조회는 DETAIL, explain/analyze는 ANALYZE, compare는 COMPARE로 처리한다."
                 ),
             },
             {
@@ -1026,10 +1058,18 @@ class AgentRouter:
             return _clarification(message or "요청 조건을 구체적으로 입력해 주세요.", period=period)
 
         if intent == "SEARCH":
+            request = raw_plan.get("search_request")
+            name = request.get("query") if isinstance(request, dict) else None
+            if isinstance(name, str) and (name := name.strip()):
+                # 모델이 넣은 회사명만 확인한다. 불명확한 대상을 지워 전수 검색으로 바꾸지 않는다.
+                resolution = resolve_company_target(name, self._repository)
+                if resolution.company is None or name.casefold() not in q.casefold():
+                    return _clarification("기업명과 재무 검색 조건을 구분해 입력해 주세요.", period=period)
+                request = {**request, "query": resolution.company.corp_code}
             return QueryPlan(
                 state="READY",
                 intent="SEARCH",
-                search_request=raw_plan.get("search_request"),
+                search_request=request,
                 corp_codes=(),
                 period=period,
                 needs_analysis=bool(raw_plan.get("needs_analysis", False)),
