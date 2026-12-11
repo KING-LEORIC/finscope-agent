@@ -101,10 +101,14 @@ const detailOK = (r: DetailResult) => {
 };
 
 /**
- * 검색 결과의 단위 경고, 페이지네이션 경계, 결측 제외 건수, 평균 표본 수 및 과거 시계열 통화 일치 검증
+ * 검색 결과의 단위 경고, 페이지네이션 경계, 결측 제외 건수, 평균·중간값 표본 수 및 과거 시계열 통화 일치 검증
  */
 const searchOK = (r: SearchResult) => {
   const a = r.applied;
+  const mediansOK =
+    r.medians === undefined ||
+    (sameSet(r.medians.map((x) => x.key), metrics) &&
+      r.medians.every((x) => x.count >= 0 && x.count <= r.total && (x.value === null) === (x.count === 0)));
   return (
     hasUnitWarning(r) &&
     unique(a.trends.map((t) => t.key)) &&
@@ -118,6 +122,7 @@ const searchOK = (r: SearchResult) => {
     unique(r.rows.map((x) => x.company.corp_code)) &&
     sameSet(r.averages.map((x) => x.key), metrics) &&
     r.averages.every((x) => x.count >= 0 && x.count <= r.total && (x.value === null) === (x.count === 0)) &&
+    mediansOK &&
     r.rows.every(
       (row) =>
         row.company.currency === a.currency &&
