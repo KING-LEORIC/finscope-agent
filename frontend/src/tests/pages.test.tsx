@@ -1,5 +1,5 @@
 // 페이지 통합 렌더링 및 사용자 인터랙션 테스트 목적
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,7 @@ import fixtures from '../api/fixtures/mock_examples.json';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe('상세·비교·Agent 페이지 통합 테스트', () => {
@@ -100,6 +101,44 @@ describe('상세·비교·Agent 페이지 통합 테스트', () => {
     await user.type(input, '최근 5년 주가 알려줘');
     await user.click(screen.getByRole('button', { name: '질문하기' }));
     expect(await screen.findByText('미지원 요청')).toBeInTheDocument();
+  });
+
+  it('AgentPage는 같은 방의 기업 문맥을 넘기고 새 채팅에서 지연 응답을 폐기한다', async () => {
+    const user = userEvent.setup();
+    const first: AgentResponse = {
+      ...(fixtures.agent_partial_response as AgentResponse),
+      context: { corp_codes: ['00000001'], last_intent: 'DETAIL' },
+    };
+    let finishPrevious!: (response: AgentResponse) => void;
+    const oldRequest = new Promise<AgentResponse>((resolve) => { finishPrevious = resolve; });
+    const agent = vi.spyOn(apiClient, 'agent')
+      .mockResolvedValueOnce(first)
+      .mockReturnValueOnce(oldRequest)
+      .mockResolvedValueOnce(fixtures.agent_unsupported_response as AgentResponse);
+
+    render(
+      <MemoryRouter>
+        <AgentPage selectedCodes={[]} onToggleSelect={vi.fn()} />
+      </MemoryRouter>
+    );
+
+    const input = screen.getByLabelText('AI Agent 질문 입력');
+    await user.type(input, '삼성전자 재무제표 보여줘');
+    await user.click(screen.getByRole('button', { name: '질문하기' }));
+    expect(await screen.findByText('Q. 삼성전자 재무제표 보여줘')).toBeInTheDocument();
+    await user.type(input, '그럼 부채비율은?');
+    await user.click(screen.getByRole('button', { name: '질문하기' }));
+    expect(agent.mock.calls[1][0].context).toEqual(first.context);
+
+    // 모의 API가 취소를 무시하고 늦게 응답해도 새 방에 이전 방의 기록이 나타나면 안 된다.
+    await user.click(screen.getAllByRole('button', { name: '+ 새 채팅' })[0]);
+    expect(agent.mock.calls[1][1]?.aborted).toBe(true);
+    await act(async () => { finishPrevious(first); });
+    expect(screen.queryByText('Q. 삼성전자 재무제표 보여줘')).not.toBeInTheDocument();
+
+    await user.type(input, '그럼 부채비율은?');
+    await user.click(screen.getByRole('button', { name: '질문하기' }));
+    expect(agent.mock.calls[2][0].context).toEqual({ corp_codes: [], last_intent: null });
   });
 });
 
