@@ -48,12 +48,14 @@ _OPERATORS: dict[str, Literal["gte", "lte", "eq", "gt", "lt"]] = {
     "no less than": "gte",
     "not less than": "gte",
     ">=": "gte",
+    "≥": "gte",
     "at most": "lte",
     "no more than": "lte",
     "not more than": "lte",
     "less than or equal to": "lte",
     "up to": "lte",
     "<=": "lte",
+    "≤": "lte",
     "greater than or equal to": "gte",
     "over": "gt",
     "above": "gt",
@@ -77,14 +79,20 @@ _PERIODS: dict[str, Period] = {
     "previous period": "previous",
     "prior period": "previous",
     "previous fiscal year": "previous",
+    "last fiscal year": "previous",
+    "last year": "previous",
     "two periods ago": "two_back",
     "two fiscal periods ago": "two_back",
 }
 _CURRENCIES: dict[str, Currency] = {
     "krw": "KRW",
+    "korean won": "KRW",
     "usd": "USD",
+    "us dollars": "USD",
     "jpy": "JPY",
+    "japanese yen": "JPY",
     "cny": "CNY",
+    "chinese yuan": "CNY",
 }
 
 
@@ -97,21 +105,28 @@ _METRIC_RE = re.compile(rf"\b(?:{_METRIC})\b")
 _PERIOD = _alternatives(_PERIODS)
 _PERIOD_PREFIX = re.compile(rf"^(?:in|for) (?:the )?(?P<period>{_PERIOD}),? ")
 _PERIOD_SUFFIX = re.compile(rf" (?:in |for |during )?(?:the )?(?P<period>{_PERIOD})$")
-_CURRENCY_SUFFIX = re.compile(r" (?:in|reporting in|denominated in) (krw|usd|jpy|cny)$")
-_ACTION = r"(?:(?:show|list|find|screen)(?: me)? |give me )?"
+_CURRENCY = _alternatives(_CURRENCIES)
+_CURRENCY_SUFFIX = re.compile(
+    rf" (?:in|reporting in|denominated in) (?P<currency>{_CURRENCY})$"
+)
+_ACTION = (
+    r"(?:(?:could you )?(?:(?:show|list|find)(?: me)?|screen(?: me| for)?|give me) )?"
+)
 _COMPANIES = r"(?:companies|firms|stocks|businesses)"
 _FILTER_HEAD = re.compile(
-    rf"^(?:{_ACTION}(?:all )?(?:listed )?(?:(?P<currency>krw|usd|jpy|cny) )?"
-    rf"{_COMPANIES} (?:with|where|whose|that have) |which {_COMPANIES} (?:have|report) )"
+    rf"^(?:{_ACTION}(?:all )?(?:listed )?(?:(?P<currency>{_CURRENCY}) )?"
+    rf"{_COMPANIES} (?:with|where|whose|that have) |which {_COMPANIES} (?:have|had|report|reported) "
+    rf"|(?:are there )?any {_COMPANIES} )"
 )
 _NUMBER = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
-_FILTER = re.compile(
-    rf"(?:a |an |the )?(?P<metric>{_METRIC})\s*(?:is\s+|of\s+)?"
-    rf"(?P<op>{_alternatives(_OPERATORS)})\s*(?P<value>{_NUMBER})\s*(?:%|percent|per cent)"
-)
+_METRIC_TERM = rf"(?:a |an |the )?(?P<metric>{_METRIC})"
+_THRESHOLD = rf"(?P<op>{_alternatives(_OPERATORS)})\s*(?P<value>{_NUMBER})\s*(?:%|percent|per cent)"
+_FILTER = re.compile(rf"{_METRIC_TERM}\s*(?:is\s+|of\s+)?{_THRESHOLD}")
+# 'below 50% on debt ratio'도 같은 세 필드로 읽고, on 뒤의 지표까지 일치해야 한다.
+_REVERSED_FILTER = re.compile(rf"{_THRESHOLD} on {_METRIC_TERM}")
 _RANK = re.compile(
     rf"{_ACTION}(?:the )?(?P<direction>top|bottom) (?P<count>\d+) "
-    rf"(?:(?P<currency>krw|usd|jpy|cny) )?{_COMPANIES} by (?P<metric>{_METRIC})"
+    rf"(?:(?P<currency>{_CURRENCY}) )?{_COMPANIES} by (?P<metric>{_METRIC})"
 )
 
 
@@ -137,6 +152,7 @@ def english_search_request(question: str) -> SearchRequest | None:
         .removesuffix(", please")
         .removesuffix(" please")
     )
+    # 상대 연도는 달력 연도가 아니라 데이터에서 선택한 회계 기간으로 해석한다.
     period: Period = "current"
     if prefix := _PERIOD_PREFIX.match(text):
         period = _PERIODS[prefix["period"]]
@@ -165,7 +181,7 @@ def english_search_request(question: str) -> SearchRequest | None:
     elif head := _FILTER_HEAD.match(text):
         currency_prefix = head["currency"]
         for clause in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", text[head.end() :]):
-            match = _FILTER.fullmatch(clause)
+            match = _FILTER.fullmatch(clause) or _REVERSED_FILTER.fullmatch(clause)
             if match is None or (key := _METRICS[match["metric"]]) not in METRIC_KEYS:
                 return None
             # 퍼센트는 0~1 비율로 바꾸지 않는다. 각 비교 연산자도 원문에 맞춘다.
@@ -178,15 +194,17 @@ def english_search_request(question: str) -> SearchRequest | None:
             )
     else:
         return None
-    if currency_prefix and currency_suffix and currency_prefix != currency_suffix[1]:
+    prefix_currency = _CURRENCIES[currency_prefix] if currency_prefix else None
+    suffix_currency = (
+        _CURRENCIES[currency_suffix["currency"]] if currency_suffix else None
+    )
+    # 이름과 코드가 같은 통화면 허용하고, 명시한 두 통화가 다르면 검색을 확정하지 않는다.
+    if prefix_currency and suffix_currency and prefix_currency != suffix_currency:
         return None
-    currency = _CURRENCIES[
-        currency_prefix or (currency_suffix[1] if currency_suffix else "krw")
-    ]
     return {
         # 이 문법은 전체 기업 스크리닝이며 조건 문구를 회사명 검색에 사용하지 않는다.
         "query": "",
-        "currency": currency,
+        "currency": prefix_currency or suffix_currency or "KRW",
         "fs_div": None,
         "period": period,
         "filters": filters,
