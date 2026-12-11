@@ -792,3 +792,42 @@ def test_generate_uses_valid_three_period_trend_with_separate_scope(report_facts
         for period in ("two_back", "previous", "current")
     )
     assert "TREND_ALL_PERIODS" in result.warnings
+
+
+def test_period_prefix_does_not_change_net_margin_to_income(report_facts):
+    """당기 순이익률을 선택하고 순이익 금액으로 질문 범위를 넓히지 않는다."""
+    detail = report_facts.companies[0]
+    point = next(point for point in detail.metrics if (point.key, point.period) == ("net_margin", "current"))
+    report = DefaultReportGenerator(None).generate(report_facts, "당기 순이익률은?", "current", monotonic() + 10)
+
+    assert report.mode == "fallback"
+    assert "순이익률" in report.sections[0].text
+    assert report.sections[0].evidence_ids == point.evidence_ids
+
+
+def test_explicit_period_change_uses_only_requested_metric(detail_change_facts):
+    """두 기간의 비교에 사용한 영업이익 근거만 반환한다."""
+    report = DefaultReportGenerator(None).generate(
+        detail_change_facts, "지난해 대비 영업이익 변화", "current", monotonic() + 10
+    )
+
+    assert report.mode == "fallback"
+    assert len(report.sections) == 1
+    assert report.sections[0].evidence_ids == ("operating_income-previous", "operating_income-current")
+
+
+def test_explicit_period_change_requires_prior_value(detail_change_facts):
+    """전기 값이 없으면 당기 값으로 변화 요청을 완료하지 않는다."""
+    detail = detail_change_facts.companies[0]
+    accounts = tuple(
+        replace(point, value=None, status="MISSING_AMOUNT")
+        if (point.key, point.period) == ("operating_income", "previous")
+        else point
+        for point in detail.accounts
+    )
+    report = DefaultReportGenerator(None).generate(
+        AnalysisFacts((replace(detail, accounts=accounts),)),
+        "지난해 대비 영업이익 변화", "current", monotonic() + 10,
+    )
+
+    assert report.mode == "unavailable"
