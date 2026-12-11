@@ -383,6 +383,54 @@ def _build_agent_test_app():
     return create_app(run_startup=False)
 
 
+def test_agent_route_carries_company_context_only_within_one_chat(
+    agent_repo: FakeRepository, agent_finance: FakeFinanceService,
+) -> None:
+    """첫 응답의 문맥을 재전송하면 기업을 이어받고, 새 요청에서는 기업명을 되묻는다."""
+    app = _build_agent_test_app()
+    service = AgentService(agent_repo, agent_finance, DefaultReportGenerator(None))
+    app.dependency_overrides[get_ready_state] = lambda: ReadyState("0" * 64, 8)
+    app.dependency_overrides[get_agent_service] = lambda: service
+
+    with TestClient(app) as client:
+        def query(question, **fields):
+            response = client.post("/api/v1/agent/query", json={"question": question, **fields})
+            assert response.status_code == 200
+            return response.json()
+
+        first = query("테스트기업1 재무제표 보여줘")
+        assert first["context"] == {"corp_codes": ["00000001"], "last_intent": "DETAIL"}
+        followup = query("그럼 부채비율은?", context=first["context"])
+        assert (followup["intent"], followup["status"]) == ("DETAIL", "OK")
+        assert followup["detail"]["company"]["corp_code"] == "00000001"
+        assert any("부채비율" in section["text"] for section in followup["analysis"]["sections"])
+
+        compared = query("테스트기업1과 테스트기업2 비교해 줘")
+        assert compared["context"] == {
+            "corp_codes": ["00000001", "00000002"],
+            "last_intent": "COMPARE",
+        }
+        pair = query("그럼 두 회사 전기 영업이익률은?", context=compared["context"])
+        assert (pair["intent"], pair["status"]) == ("COMPARE", "OK")
+        assert pair["comparison"]["period"] == "previous"
+        assert pair["context"] == compared["context"]
+        assert pair["analysis"]["period"] == "previous"
+        assert any("영업이익률" in section["title"] for section in pair["analysis"]["sections"])
+
+        # 새 방 및 명시되지 않은 복수 대상에서 기존 기업을 임의로 골라 조회하지 않는다.
+        for clarification in (
+            query("그럼 부채비율은?"),
+            query("그럼 부채비율은?", context={"corp_codes": ["00000001"], "last_intent": None}),
+            query("그럼 부채비율은?", context=compared["context"]),
+            query("그럼 두 회사 전기 영업이익률은?", context=first["context"]),
+        ):
+            assert clarification["status"] == "NEED_CLARIFICATION"
+            assert all(clarification[key] is None for key in ("search", "detail", "comparison", "analysis"))
+
+        explicit = query("테스트기업3 부채비율을 알려줘", context=first["context"])
+        assert explicit["detail"]["company"]["corp_code"] == "00000003"
+
+
 def test_agent_route_200_422_503_500(
     agent_repo: FakeRepository,
     agent_finance: FakeFinanceService,
