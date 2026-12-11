@@ -2,7 +2,7 @@
 
 [기존 최종 검증용 100문항](agent-quality-holdout-100.md) · [기존 예시 500문항](agent-example-questions-500.md) · [실행 결과](agent-live-t07-results.md)
 
-`dev` / `4fb3999` 기준으로 기존 질문 26개를 그대로 사용합니다. 각 요청은 빈 대화 문맥에서 독립 실행합니다. 계획 경로, 예상 도구, 근거 대상을 실행 전에 정의했습니다. Q-482는 사용자 요구에 따라 기존 `NEED_CLARIFICATION` 기대를 `SEARCH/OK`로 변경했으며 영어 `under`의 경계는 `< 50%`로 판정합니다.
+기존 질문 26개를 그대로 사용합니다. 각 요청은 빈 대화 문맥에서 독립 실행합니다. 최초 평가는 `dev` / `4fb3999`에서 수행했습니다. Q-482의 영어 `under`는 `< 50%`로 판정합니다. 영어 규칙을 추가한 뒤에는 Q-482의 기대 계획 경로를 `llm`에서 `rule`로 변경했습니다.
 
 - `H-`는 최종 검증용 100문항의 원래 ID, `Q-`는 예시 500문항의 원래 번호입니다.
 - `routes`는 이 커밋에서 예상하는 경로입니다. `guard`는 사전 검사, `rule`은 규칙 계획, `llm`은 실제 LLM 계획입니다. 비지원 요청은 두 경로 모두에서 차단될 수 있습니다.
@@ -37,4 +37,4 @@
 | Q-403 | 위 결과 중 1등 알려줘 | `{"label":"NEED_CLARIFICATION","routes":["llm"],"tools":[]}` |
 | Q-406 | 재무가 튼튼한 곳 | `{"label":"NEED_CLARIFICATION","routes":["llm"],"tools":[]}` |
 | Q-478 | ㅋㅋㅋ | `{"label":"NEED_CLARIFICATION","routes":["llm"],"tools":[]}` |
-| Q-482 | Show companies with debt ratio under 50 percent | `{"label":"SEARCH/OK","routes":["llm"],"tools":["search"],"period":"current","currency":"KRW","filters":[{"key":"debt_ratio","op":"lt","value":"50"}]}` |
+| Q-482 | Show companies with debt ratio under 50 percent | `{"label":"SEARCH/OK","routes":["rule"],"tools":["search"],"period":"current","currency":"KRW","filters":[{"key":"debt_ratio","op":"lt","value":"50"}]}` |
