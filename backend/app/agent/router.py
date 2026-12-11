@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from app.core import schemas
-from app.core.english_finance import english_search_request
+from app.core.english_finance import english_metric_keys, english_search_request
 from app.core.errors import CompanyNotFoundError, LLMError
 from app.core.internal_models import (
     CompanyRef,
@@ -301,6 +301,13 @@ _ENGLISH_QUESTION_HEAD = re.compile(
     r"^(?:please\s+)?(?:show|tell|give|find|list|screen|which|what|compare|explain|analyze|how)\b",
     re.IGNORECASE,
 )
+_ENGLISH_ANALYSIS_CUE = re.compile(
+    r"\b(?:analy[sz]e|analysis|explain|with evidence|why)\b", re.IGNORECASE
+)
+_EXPLICIT_RANK = re.compile(
+    r"상위|하위|순위|\d+\s*위\s*까지|\b(?:top|bottom)\s+(?:\d|companies\b|firms\b|stocks\b|businesses\b)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -421,6 +428,7 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
             period=validated_req["period"],
             needs_analysis=bool(plan_obj.needs_analysis),
             message=plan_obj.message,
+            rank_only=plan_obj.rank_only,
         )
 
     codes = tuple(plan_obj.corp_codes)
@@ -820,7 +828,10 @@ class AgentRouter:
         """
         # 영어 조건은 원문 숫자와 연산자를 읽고, 지원하는 절 전체가 일치할 때만 확정한다.
         if english_request := english_search_request(q):
-            return QueryPlan("READY", "SEARCH", english_request, (), english_request["period"], False, "")
+            return QueryPlan(
+                "READY", "SEARCH", english_request, (), english_request["period"], False, "",
+                rank_only=bool(_EXPLICIT_RANK.search(q)),
+            )
         if _ENGLISH_OR_SEARCH.search(q):
             return _clarification("검색은 동시에 만족하는 조건만 지원합니다. 적용할 조건을 지정해 주세요.")
         if _ENGLISH_QUESTION_HEAD.search(q) and not re.search(r"[가-힣]", q):
@@ -946,6 +957,7 @@ class AgentRouter:
                 period=period,
                 needs_analysis=bool(_ANALYSIS_KW_RE.search(q)),
                 message="",
+                rank_only=bool(_EXPLICIT_RANK.search(q)),
             )
 
         # 3) DETAIL / ANALYZE
@@ -1074,6 +1086,7 @@ class AgentRouter:
                 period=period,
                 needs_analysis=bool(raw_plan.get("needs_analysis", False)),
                 message=message,
+                rank_only=bool(_EXPLICIT_RANK.search(q)),
             )
 
         queries = raw_plan.get("company_queries") or []
@@ -1084,13 +1097,17 @@ class AgentRouter:
                 return _clarification("기업명을 명확히 확인할 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.", period=period)
             resolved_codes.append(res.company.corp_code)
 
+        needs_analysis = bool(raw_plan.get("needs_analysis", intent == "ANALYZE"))
+        if intent == "COMPARE" and not re.search(r"[가-힣]", q):
+            # 영어 비교의 분석 여부는 모델의 선택과 무관하게 질문의 지표·분석 요청으로 확정한다.
+            needs_analysis = bool(english_metric_keys(q) or _ENGLISH_ANALYSIS_CUE.search(q))
         return QueryPlan(
             state="READY",
             intent=intent,
             search_request=None,
             corp_codes=tuple(resolved_codes),
             period=period,
-            needs_analysis=bool(raw_plan.get("needs_analysis", intent == "ANALYZE")),
+            needs_analysis=needs_analysis,
             message=message,
         )
 
