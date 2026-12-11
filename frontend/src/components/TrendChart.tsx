@@ -127,3 +127,7 @@ export function TrendChart({ title, unit, items, scale = 'base' }: TrendChartPro
     </div>
   );
 }
+
+/**
+ * 금액과 비율(%) 축 혼용을 피하고 connectNulls=false, Y축 단위 축약 및 세 자리 콤마 툴팁을 강제해 시각적 왜곡을 막는 차트 컴포넌트
+ */
