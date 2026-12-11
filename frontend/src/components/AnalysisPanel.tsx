@@ -88,3 +88,7 @@ export function AnalysisPanel({ analysis, scale = 'base', onInspectEvidence }: A
     </div>
   );
 }
+
+/**
+ * 서버 원본 응답은 그대로 검증하고 화면 출력 단계에서만 문장 속 금액에 콤마·단위 적용 및 내부 경고 코드를 숨기는 분석 패널
+ */
