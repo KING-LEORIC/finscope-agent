@@ -770,6 +770,32 @@ def test_router_preserves_decline_count_and_negation(router_repo, empty_ctx, que
         assert [trend["direction"] for trend in result.search_request["trends"]] == expected
 
 
+@pytest.mark.parametrize(
+    ("question", "period", "requested_year"),
+    [
+        ("삼성전자 올해 영업 이익률 몇이냐?", "current", 2026),
+        ("올해 삼성전자의 영업이익률은 몇이야?", "current", 2026),
+        ("삼성전자 금년 영업이익률 알려줘", "current", 2026),
+        ("삼성전자 당기 영업 이익률 얼마야?", "current", None),
+        ("삼성전자 전기 영업이익률 몇이야?", "previous", None),
+        ("삼성전자 전전기 영업이익률 몇인가요?", "two_back", None),
+    ],
+)
+def test_spoken_metric_lookup_is_a_direct_evidence_lookup(
+    router_repo, empty_ctx, monkeypatch, question, period, requested_year
+):
+    monkeypatch.setattr("app.agent.router._current_calendar_year", lambda: 2026)
+    result = plan(question, empty_ctx, _deadline(), repository=router_repo)
+
+    assert (result.state, result.intent, result.period) == ("READY", "DETAIL", period)
+    assert result.corp_codes == ("00126380",)
+    assert not result.needs_analysis
+    assert result.value_lookup is not None
+    assert (result.value_lookup.key, result.value_lookup.requested_year) == (
+        "operating_margin", requested_year
+    )
+
+
 def test_router_llm_fallback_resolves_name_and_retries_once(
     router_repo: FakeRepository, empty_ctx: Context
 ) -> None:
