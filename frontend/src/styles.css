@@ -19,42 +19,60 @@
   --fs-shadow: 0 8px 24px -6px rgba(15, 23, 42, 0.07), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
 }
 
-/* 시안 B: AI 코파일럿 스플릿 (클린 슬레이트 + 인디고 AI 포인트) */
+/* 시안 B: 다크 터미널 (트레이딩·퀀트 프로 다크 모드 + 시안 블루 포인트) */
 [data-theme="b"] {
-  --fs-bg-page: #f4f6fb;
-  --fs-bg-card: #ffffff;
-  --fs-bg-subtle: #f8fafc;
-  --fs-bg-header: rgba(255, 255, 255, 0.94);
-  --fs-border: #e2e8f0;
-  --fs-text-main: #0f172a;
-  --fs-text-muted: #64748b;
-  --fs-accent: #4f46e5;
-  --fs-accent-hover: #4338ca;
-  --fs-accent-soft: #eef2ff;
-  --fs-accent-text: #4338ca;
-  --fs-radius: 0.875rem;
-  --fs-shadow: 0 6px 20px -4px rgba(79, 70, 229, 0.08), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --fs-bg-page: #0b1120;
+  --fs-bg-card: #111827;
+  --fs-bg-subtle: #1e293b;
+  --fs-bg-header: rgba(15, 23, 42, 0.92);
+  --fs-border: #1f2937;
+  --fs-text-main: #f1f5f9;
+  --fs-text-muted: #94a3b8;
+  --fs-accent: #06b6d4;
+  --fs-accent-hover: #0891b2;
+  --fs-accent-soft: rgba(6, 182, 212, 0.16);
+  --fs-accent-text: #22d3ee;
+  --fs-radius: 0.75rem;
+  --fs-shadow: 0 10px 30px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(34, 211, 238, 0.08);
+  color-scheme: dark;
 }
 
-/* 시안 C: AI 커맨드 허브 (바이올렛-블루 AI-First 테마) */
+/* 시안 C: 에메랄드 웰스 (프라이빗 뱅킹 웜 아이보리 + 딥 포레스트 그린) */
 [data-theme="c"] {
-  --fs-bg-page: #f5f7ff;
+  --fs-bg-page: #f3f6f4;
   --fs-bg-card: #ffffff;
-  --fs-bg-subtle: #f8fafc;
+  --fs-bg-subtle: #edf3ef;
   --fs-bg-header: rgba(255, 255, 255, 0.94);
-  --fs-border: #e0e7ff;
-  --fs-text-main: #0f172a;
-  --fs-text-muted: #64748b;
-  --fs-accent: #6366f1;
-  --fs-accent-hover: #4f46e5;
-  --fs-accent-soft: #eef2ff;
-  --fs-accent-text: #4338ca;
+  --fs-border: #d5e2da;
+  --fs-text-main: #10241b;
+  --fs-text-muted: #4b6358;
+  --fs-accent: #047857;
+  --fs-accent-hover: #065f46;
+  --fs-accent-soft: #ecfdf5;
+  --fs-accent-text: #047857;
   --fs-radius: 1rem;
-  --fs-shadow: 0 10px 30px -8px rgba(99, 102, 241, 0.12), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+  --fs-shadow: 0 8px 24px -6px rgba(4, 120, 87, 0.08), 0 2px 6px -1px rgba(16, 36, 27, 0.04);
 }
 
-/* 시안 D: 리포트 스튜디오 워크스페이스 (기존 딥 네이비 사이드바 + 인디고 그라데이션 유지) */
+/* 시안 D: 코퍼 에디토리얼 (리서치 저널 웜 페이퍼 + 딥 차콜 & 코퍼 오렌지) */
 [data-theme="d"] {
+  --fs-bg-page: #faf7f2;
+  --fs-bg-card: #fffdf9;
+  --fs-bg-subtle: #f4efe6;
+  --fs-bg-header: rgba(250, 247, 242, 0.94);
+  --fs-border: #e5ddd0;
+  --fs-text-main: #1c1917;
+  --fs-text-muted: #57534e;
+  --fs-accent: #c2410c;
+  --fs-accent-hover: #9a3412;
+  --fs-accent-soft: #fff7ed;
+  --fs-accent-text: #c2410c;
+  --fs-radius: 0.5rem;
+  --fs-shadow: 0 4px 16px -4px rgba(28, 25, 23, 0.07), 0 1px 3px rgba(28, 25, 23, 0.04);
+}
+
+/* 시안 E: 사이드바 채팅 통합형 (기존 딥 네이비 사이드바 + 인디고 그라데이션 유지) */
+[data-theme="e"] {
   --fs-bg-page: #f7f9fc;
   --fs-bg-card: #ffffff;
   --fs-bg-subtle: #f8fafc;
@@ -78,6 +96,34 @@
     -webkit-font-smoothing: antialiased;
     transition: background-color 0.2s ease, color 0.2s ease;
   }
+}
+
+/* 다크 터미널(시안 B)에서 기존 라이트 유틸리티 클래스 자동 가독성 보정 */
+[data-theme="b"] .bg-white {
+  background-color: var(--fs-bg-card) !important;
+}
+[data-theme="b"] .bg-slate-50,
+[data-theme="b"] .bg-slate-100 {
+  background-color: var(--fs-bg-subtle) !important;
+}
+[data-theme="b"] .border-slate-200,
+[data-theme="b"] .border-slate-100,
+[data-theme="b"] .divide-slate-200 > :not(:last-child),
+[data-theme="b"] .divide-slate-100 > :not(:last-child) {
+  border-color: var(--fs-border) !important;
+}
+[data-theme="b"] .text-slate-900,
+[data-theme="b"] .text-slate-800 {
+  color: var(--fs-text-main) !important;
+}
+[data-theme="b"] .text-slate-700,
+[data-theme="b"] .text-slate-600,
+[data-theme="b"] .text-slate-500 {
+  color: var(--fs-text-muted) !important;
+}
+[data-theme="b"] .hover\:bg-slate-50:hover,
+[data-theme="b"] .hover\:bg-slate-100:hover {
+  background-color: #1e293b !important;
 }
 
 .fs-card {
