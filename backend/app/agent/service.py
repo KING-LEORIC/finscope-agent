@@ -269,6 +269,8 @@ def _build_message(plan: QueryPlan, exec_res: ToolExecutionResult) -> str:
         return f"조건에 맞는 기업 {total}건을 조회했습니다."
 
     if exec_res.intent == "DETAIL" and exec_res.detail is not None:
+        if exec_res.message:
+            return exec_res.message
         name = exec_res.detail.company.corp_name
         if exec_res.status == "PARTIAL":
             if exec_res.analysis is None:
