@@ -401,3 +401,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
     </section>
   );
 }
+
+/**
+ * 선택 변경 시 이전 응답을 즉시 폐기하고 409 기준 불일치 안내, 서버 계산 차이, 2컬럼 레이어 및 단위 변환을 제공하는 비교 페이지
+ */
