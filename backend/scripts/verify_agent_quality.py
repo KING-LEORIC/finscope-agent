@@ -57,12 +57,18 @@ def _search_checks(search, expected, finance):
     if issues:
         return issues
     # 정렬을 묻지 않은 문항은 실제 정렬로 직접 조회하되, 다른 조건은 기대 결과를 유지한다.
-    oracle = finance.screen({**request, "sort": applied["sort"]})
+    oracle = finance.screen(
+        {**request, "sort": applied["sort"]}, rank_only=expected.get("rank_only", False)
+    )
     actual_codes = [row["company"]["corp_code"] for row in search["rows"]]
     if search["total"] != oracle.total or actual_codes != [
         row.company.corp_code for row in oracle.rows
     ]:
         issues.append("search-results: 직접 조회와 전체 건수 또는 표시 기업 불일치")
+    if expected.get("rank_only") and search["excluded_missing"] != oracle.excluded_missing:
+        issues.append("search-results: 순위에서 제외된 결측·무근거 기업 수 불일치")
+    if "total" in expected and search["total"] != expected["total"]:
+        issues.append("search-results: 기대 건수 불일치")
     return issues
 
 
