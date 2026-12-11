@@ -79,7 +79,7 @@ class Filter(TypedDict):
 
 class Trend(TypedDict):
     key: Literal['revenue','operating_income']
-    direction: Literal['increasing','decreasing']
+    direction: Literal['increasing','decreasing','any_decrease','no_decrease']
 
 class Sort(TypedDict):
     key: Key | Literal['corp_name']
