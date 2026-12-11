@@ -115,6 +115,7 @@ _TREND_SUBJECT = re.compile(r"매출(?!성장률|증가율)|영업이익(?!률|�
 _INC = re.compile(r"증가|상승|성장|우상향|늘")
 _DEC = re.compile(r"감소|하락|축소|우하향|떨어지|줄")
 _PERIODS = {"당기": "current", "전기": "previous", "전전기": "two_back"}
+_PERIOD_TOKEN = re.compile(r"(?:^|[\s,])(전전기|전기|당기)(?:의|에)?(?=[\s.,!?]|$)")
 _SEARCH_GROUPS = {"A", "B", "C", "D", "E", "L"}
 
 
@@ -215,14 +216,9 @@ def _expected(case_id, group, question, label):
         if len(stocks) < (2 if label == "COMPARE/OK" else 1):
             raise ValueError(f"종목코드 기대값 누락: {case_id}")
         expected["stocks"] = stocks
-        expected["period"] = next(
-            (
-                value
-                for key, value in reversed(tuple(_PERIODS.items()))
-                if key in question
-            ),
-            "current",
-        )
+        # 삼성전기처럼 기업명에 기수 표현이 들어 있어도 독립된 기간만 읽는다.
+        period = _PERIOD_TOKEN.search(question)
+        expected["period"] = _PERIODS[period[1]] if period else "current"
         text = "".join(question.split()).casefold()
         metrics = list(dict.fromkeys(_KEYS[m[0]] for m in _METRIC_RE.finditer(text)))
         if label == "DETAIL/OK" and metrics:
