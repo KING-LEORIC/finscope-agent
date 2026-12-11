@@ -256,9 +256,24 @@ class QueryPlan:
     value_lookup: ValueLookup | None = None
 
 
+class ContextSearch(TypedDict):
+    """후속 질문 문맥에 보관하는 직전 검색 조건 요약 (기간·페이지 정보 제외)."""
+
+    query: str
+    currency: Currency
+    fs_div: FsDiv | None
+    filters: list[Filter]
+    trends: list[Trend]
+    sort: Sort
+
+
 class Context(TypedDict):
+    """채팅방별 누적 후속 질문 문맥. last_period/last_search는 생략 가능(null 금지)."""
+
     corp_codes: list[str]
     last_intent: Intent | None
+    last_period: NotRequired[Period]
+    last_search: NotRequired[ContextSearch]
 
 
 class AgentRequest(TypedDict):
