@@ -47,11 +47,78 @@ def test_english_compound_condition_retains_currency_and_period():
 
 
 @pytest.mark.parametrize(
+    ("question", "period", "currency", "operator", "value"),
+    [
+        ("Any companies below 50% on debt ratio?", "current", "KRW", "lt", "50"),
+        (
+            "List firms with debt ratio under 25% last year",
+            "previous",
+            "KRW",
+            "lt",
+            "25",
+        ),
+        (
+            "Which companies had a debt ratio of less than 13.25% in the prior period?",
+            "previous",
+            "KRW",
+            "lt",
+            "13.25",
+        ),
+        (
+            "Could you list companies with debt ratio of at most 95% in KRW?",
+            "current",
+            "KRW",
+            "lte",
+            "95",
+        ),
+        (
+            "Find Japanese yen companies with debt ratio above 30% in JPY",
+            "current",
+            "JPY",
+            "gt",
+            "30",
+        ),
+        (
+            "Screen for companies with debt ratio at least 5%",
+            "current",
+            "KRW",
+            "gte",
+            "5",
+        ),
+        ("Find companies with debt ratio ≥ 60%", "current", "KRW", "gte", "60"),
+        (
+            "List firms with debt ratio ≤ 30% in Chinese yuan",
+            "current",
+            "CNY",
+            "lte",
+            "30",
+        ),
+    ],
+)
+def test_english_paraphrases_keep_requested_constraints(
+    question, period, currency, operator, value
+):
+    """어순이나 표현이 바뀌어도 검색 도구에 넘길 조건은 동일하다."""
+    request = english_search_request(question)
+
+    assert request is not None
+    assert (request["period"], request["currency"], request["query"]) == (
+        period,
+        currency,
+        "",
+    )
+    assert request["filters"] == [{"key": "debt_ratio", "op": operator, "value": value}]
+
+
+@pytest.mark.parametrize(
     "question",
     [
         "Show companies with debt ratio under 50% and mystery margin above 5%",
         "Show companies with debt ratio under 50% or net margin above 5%",
         "List USD companies with debt ratio under 50% in JPY",
+        "List Japanese yen companies with debt ratio under 50% in USD",
+        "In the current fiscal year, list companies with debt ratio below 40% last year",
+        "Any companies below 50% on debt ratio and above 5% on mystery margin?",
         "List companies with total assets above 50%",
     ],
 )
