@@ -107,6 +107,17 @@ def check_semantics(model: str, r: Mapping[str, Any]) -> None:
                 and (avg["value"] is None) == (avg["count"] == 0),
                 "average count",
             )
+        if "medians" in r:
+            # medians는 하위 호환을 위해 키 생략을 허용하지만, 존재하면 null 불가 및 6개 지표·표본 정합성을 강제한다.
+            medians = r["medians"]
+            require(isinstance(medians, list) and len(medians) == len(M), "median list")
+            require({med["key"] for med in medians} == set(M), "median keys")
+            for med in medians:
+                require(
+                    0 <= med["count"] <= r["total"]
+                    and (med["value"] is None) == (med["count"] == 0),
+                    "median count",
+                )
         for row in r["rows"]:
             require(
                 row["company"]["currency"] == a["currency"]
