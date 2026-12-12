@@ -1,6 +1,6 @@
 """HTTP 경계 Pydantic v2 스키마, Decimal 직렬화 및 내부↔Wire 변환기.
 
-단일 기준: docs/contracts/api_contract.json (OpenAPI 3.1, 38개 스키마) 및 docs/04_API_SPEC.md.
+단일 기준: docs/contracts/api_contract.json (OpenAPI 3.1, 40개 스키마(v8.0 ContextSearch·Median 포함)) 및 docs/04_API_SPEC.md.
 """
 import re
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -316,7 +316,35 @@ class Average(StrictModel):
     count: Annotated[int, Field(ge=0)]
 
 
+class Median(StrictModel):
+    """검색 조건을 통과한 기업 표본의 지표별 중앙값과 유효 표본 수."""
+
+    key: MetricKey
+    value: DecimalString | None
+    count: Annotated[int, Field(ge=0)]
+
+
+def _customize_search_result_schema(schema: dict[str, Any]) -> None:
+    """SearchResult JSON Schema에서 선택 medians 필드의 null 타입과 default를 제거한다."""
+    props = schema.get("properties", {})
+    med = props.get("medians")
+    if isinstance(med, dict):
+        med.pop("default", None)
+        if "anyOf" in med:
+            non_null = [item for item in med["anyOf"] if item != {"type": "null"}]
+            if len(non_null) == 1:
+                props["medians"] = non_null[0]
+
+
 class SearchResult(StrictModel):
+    """기업 탐색 HTTP 응답 모델 (v8.0 하위 호환을 위해 medians 미설정 시 키 자체를 생략한다)."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        json_schema_extra=_customize_search_result_schema,
+    )
+
     applied: AppliedSearch
     universe_count: Annotated[int, Field(ge=0)]
     total: Annotated[int, Field(ge=0)]
@@ -325,13 +353,33 @@ class SearchResult(StrictModel):
     page_size: Annotated[int, Field(ge=1, le=100)]
     rows: list[SearchRow] = Field(max_length=100)
     averages: list[Average] = Field(min_length=6, max_length=6)
+    medians: list[Median] | None = Field(default=None, min_length=6, max_length=6)
     warnings: list[WarningStr]
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_null_medians(cls, data: Any) -> Any:
+        # 구버전 fixture 호환을 위해 키 생략은 허용하되, 명시적 null 입력은 계약 위반으로 거부한다.
+        if isinstance(data, dict) and "medians" in data and data["medians"] is None:
+            raise ValueError("medians는 생략할 수 있지만 null은 허용되지 않습니다.")
+        return data
 
     @model_validator(mode="after")
     def _validate_search_result(self) -> "SearchResult":
         _ensure_unique(self.warnings, "warnings")
         check_semantics("SearchResult", self.model_dump(mode="python"))
         return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_unset_medians(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        # 미설정 시 null 대신 키 자체를 생략해 api_contract.json(additionalProperties: false)과 일치시킨다.
+        data: dict[str, Any] = handler(self)
+        if self.medians is None:
+            data.pop("medians", None)
+        return data
 
 
 class DetailResult(StrictModel):
@@ -717,6 +765,15 @@ def to_wire_average(avg: internal_models.Average) -> Average:
     )
 
 
+def to_wire_median(med: internal_models.Median) -> Median:
+    """내부 Median(Decimal)을 소수 2자리 ROUND_HALF_UP 문자열 wire 모델로 변환한다."""
+    return Median(
+        key=med.key,
+        value=format_ratio(med.value),
+        count=med.count,
+    )
+
+
 def to_wire_difference(diff: internal_models.Difference) -> Difference:
     formatted = format_ratio(diff.delta) if diff.key in METRIC_KEYS else format_amount(diff.delta)
     return Difference(
@@ -770,17 +827,20 @@ def _build_detail_result(detail: internal_models.DetailResult) -> DetailResult:
 
 
 def _build_search_result(result: internal_models.SearchResult) -> SearchResult:
-    return SearchResult(
-        applied=to_wire_applied_search(result.applied),
-        universe_count=result.universe_count,
-        total=result.total,
-        excluded_missing=result.excluded_missing,
-        page=result.page,
-        page_size=result.page_size,
-        rows=[to_wire_search_row(r) for r in result.rows],
-        averages=[to_wire_average(a) for a in result.averages],
-        warnings=list(result.warnings),
-    )
+    kwargs: dict[str, Any] = {
+        "applied": to_wire_applied_search(result.applied),
+        "universe_count": result.universe_count,
+        "total": result.total,
+        "excluded_missing": result.excluded_missing,
+        "page": result.page,
+        "page_size": result.page_size,
+        "rows": [to_wire_search_row(r) for r in result.rows],
+        "averages": [to_wire_average(a) for a in result.averages],
+        "warnings": list(result.warnings),
+    }
+    if result.medians:
+        kwargs["medians"] = [to_wire_median(m) for m in result.medians]
+    return SearchResult(**kwargs)
 
 
 def _build_compare_result(result: internal_models.CompareResult) -> CompareResult:
