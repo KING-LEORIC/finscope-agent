@@ -659,3 +659,108 @@ def test_agent_v8_search_followup_and_context_transitions() -> None:
             "last_period": "previous",
         }
         assert "last_search" not in b_det["context"]
+
+
+def test_agent_llm_first_keyword_search_followup_unparsed_and_timeout_fallback() -> None:
+    """AgentService에서 LLM-first 키워드 검색, page=1 리셋, unparsed 차단 및 타임아웃 규칙 fallback을 검증한다."""
+    details = [
+        _make_detail("00100001", "100001", "삼양식품", revenue_base=3000),
+        _make_detail("00100002", "100002", "삼양사", revenue_base=2000),
+        _make_detail("00126380", "005930", "삼성전자", revenue_base=5000),
+    ]
+    repo = FakeRepository(details, _build_evidence(details))
+    finance = FakeFinanceService(details)
+
+    class ScriptedLLM:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def complete_json(self, messages, schema, deadline) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "state": "READY",
+                    "intent": "SEARCH",
+                    "period": "current",
+                    "needs_analysis": False,
+                    "company_queries": [],
+                    "unparsed_conditions": [],
+                    "message": "",
+                    "search_request": {
+                        "query": "삼양",
+                        "currency": "KRW",
+                        "fs_div": None,
+                        "period": "current",
+                        "filters": [],
+                        "trends": [],
+                        "sort": {"key": "revenue", "direction": "desc"},
+                        "page": 1,
+                        "page_size": 20,
+                    },
+                }
+            if self.calls == 2:
+                return {
+                    "state": "READY",
+                    "intent": "SEARCH",
+                    "period": "current",
+                    "needs_analysis": False,
+                    "company_queries": [],
+                    "unparsed_conditions": [],
+                    "message": "",
+                    "search_request": {
+                        "query": "삼양",
+                        "currency": "KRW",
+                        "fs_div": None,
+                        "period": "current",
+                        "filters": [{"key": "debt_ratio", "op": "lte", "value": "50"}],
+                        "trends": [],
+                        "sort": {"key": "revenue", "direction": "desc"},
+                        "page": 2,
+                        "page_size": 20,
+                    },
+                }
+            if self.calls == 3:
+                return {
+                    "state": "READY",
+                    "intent": "SEARCH",
+                    "period": "current",
+                    "needs_analysis": False,
+                    "company_queries": [],
+                    "unparsed_conditions": ["순이익 3기 연속 증가"],
+                    "message": "",
+                    "search_request": {
+                        "query": "삼양",
+                        "currency": "KRW",
+                        "fs_div": None,
+                        "period": "current",
+                        "filters": [],
+                        "trends": [],
+                        "sort": {"key": "revenue", "direction": "desc"},
+                        "page": 1,
+                        "page_size": 20,
+                    },
+                }
+            raise LLMTimeoutError("timeout")
+
+    llm = ScriptedLLM()
+    router = AgentRouter(repo, llm_client=llm)
+    service = AgentService(repo, finance, FakeReportGenerator(), planner=router)
+
+    r1 = service.run({"question": "삼양이란 이름 붙은 기업 목록"})
+    assert (r1.intent, r1.status) == ("SEARCH", "OK")
+    assert r1.search is not None and r1.search.total == 2
+    assert r1.context["last_search"]["query"] == "삼양"
+
+    r2 = service.run({"question": "그중 부채비율 50% 이하만", "context": r1.context})
+    assert (r2.intent, r2.status) == ("SEARCH", "OK")
+    assert r2.search is not None and r2.search.applied["page"] == 1
+    assert r2.search.applied["query"] == "삼양"
+
+    r3 = service.run({"question": "그중 순이익 3기 연속 증가만", "context": r2.context})
+    assert r3.status == "NEED_CLARIFICATION"
+    assert r3.context == r2.context
+
+    # LLM 타임아웃(공유 재시도 1회 소진 후) 시 규칙 fallback으로 정상 검색 완료
+    r4 = service.run({"question": "삼양이란 이름 붙은 기업 목록"})
+    assert (r4.intent, r4.status) == ("SEARCH", "OK")
+    assert r4.search is not None and r4.search.total == 2
