@@ -7601,6 +7601,34 @@
         ],
         "additionalProperties": false
       },
+      "Median": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/MetricKey"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DecimalString"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "key",
+          "value",
+          "count"
+        ],
+        "additionalProperties": false
+      },
       "SearchResult": {
         "type": "object",
         "properties": {
@@ -7639,6 +7667,100 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Average"
+            },
+            "minItems": 6,
+            "maxItems": 6,
+            "allOf": [
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "operating_margin"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "net_margin"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "debt_ratio"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "current_ratio"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "revenue_growth"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "roe"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              }
+            ]
+          },
+          "medians": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Median"
             },
             "minItems": 6,
             "maxItems": 6,
@@ -8720,6 +8842,100 @@
                 "minContains": 1,
                 "maxContains": 1
               },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "operating_margin"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "net_margin"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "debt_ratio"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "current_ratio"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "revenue_growth"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              },
+              {
+                "contains": {
+                  "properties": {
+                    "key": {
+                      "const": "roe"
+                    }
+                  },
+                  "required": [
+                    "key"
+                  ]
+                },
+                "minContains": 1,
+                "maxContains": 1
+              }
+            ]
+          },
+          "medians": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Median"
+            },
+            "minItems": 6,
+            "maxItems": 6,
+            "allOf": [
               {
                 "contains": {
                   "properties": {
