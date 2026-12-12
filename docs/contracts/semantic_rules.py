@@ -44,6 +44,12 @@ def check_semantics(model, r):
         require({avg['key'] for avg in r['averages']}==set(M), 'average keys')
         for avg in r['averages']:
             require(0<=avg['count']<=r['total'] and (avg['value'] is None)==(avg['count']==0), 'average count')
+        if 'medians' in r:
+            medians = r['medians']
+            require(isinstance(medians, list) and len(medians) == len(M), 'median list')
+            require({med['key'] for med in medians} == set(M), 'median keys')
+            for med in medians:
+                require(0<=med['count']<=r['total'] and (med['value'] is None)==(med['count']==0), 'median count')
         for row in r['rows']:
             require(row['company']['currency']==a['currency'] and (a['fs_div'] is None or row['company']['fs_div']==a['fs_div']), 'search basis')
             require({(v['key'],v['period']) for v in row['values']}=={(k,a['period']) for k in K}, 'search slots')
