@@ -2,8 +2,10 @@
 
 import json
 from dataclasses import fields, is_dataclass
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
+from decimal import Context as DecimalContext
 from pathlib import Path
+from statistics import median
 from types import UnionType
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 
@@ -34,6 +36,7 @@ from app.core.internal_models import (
     DetailResult,
     Difference,
     Evidence,
+    Median,
     Period,
     SearchRequest,
     SearchResult,
@@ -170,15 +173,20 @@ class FakeFinanceService:
             )
 
         averages: list[Average] = []
-        for m_key in METRIC_KEYS:
-            nums = [
-                v.value
-                for r in all_rows
-                for v in r.values
-                if v.key == m_key and v.value is not None
-            ]
-            avg_val = sum(nums) / Decimal(len(nums)) if nums else None
-            averages.append(Average(key=m_key, value=avg_val, count=len(nums)))
+        medians: list[Median] = []
+        with localcontext(DecimalContext(prec=50, rounding=ROUND_HALF_UP)):
+            for m_key in METRIC_KEYS:
+                nums = [
+                    v.value
+                    for r in all_rows
+                    for v in r.values
+                    if v.key == m_key and v.value is not None
+                ]
+                count = len(nums)
+                avg_val = sum(nums, Decimal(0)) / Decimal(count) if count else None
+                med_val = median(nums) if count else None
+                averages.append(Average(key=m_key, value=avg_val, count=count))
+                medians.append(Median(key=m_key, value=med_val, count=count))
 
         start = (request["page"] - 1) * request["page_size"]
         end = start + request["page_size"]
@@ -194,6 +202,7 @@ class FakeFinanceService:
             rows=paged_rows,
             averages=tuple(averages),
             warnings=("UNIT_SCALE_UNVERIFIED",),
+            medians=tuple(medians),
         )
 
     def compare(self, request: CompareRequest) -> CompareResult:
