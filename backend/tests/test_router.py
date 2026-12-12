@@ -1253,3 +1253,42 @@ def test_v8_t12_followup_scenarios_and_screenshot_sk_filter(empty_ctx: Context) 
     full_ctx: Context = {**ctx3, "last_search": {**ctx3["last_search"], "filters": full_filters}}
     overflow = plan("그중 부채비율 50% 이하만", full_ctx, _deadline(), repository=repo)
     assert overflow.state == "NEED_CLARIFICATION"
+
+
+def test_value_lookup_does_not_hijack_spoken_followup_metric_questions(
+    router_repo: FakeRepository,
+) -> None:
+    """구어체('얼마야'/'몇이야')가 붙은 후속 질문을 _plan_value_lookup이 가로채지 않는다."""
+    detail_ctx: Context = {
+        "corp_codes": ["00126380"],
+        "last_intent": "DETAIL",
+        "last_period": "previous",
+    }
+    for q in ("그럼 부채비율 얼마야?", "이 기업 영업이익률 얼마인가요?"):
+        p = plan(q, detail_ctx, _deadline(), repository=router_repo)
+        assert (p.state, p.intent, p.period, p.corp_codes) == (
+            "READY",
+            "DETAIL",
+            "previous",
+            ("00126380",),
+        )
+
+    compare_ctx: Context = {
+        "corp_codes": ["00126380", "00164779"],
+        "last_intent": "COMPARE",
+        "last_period": "previous",
+    }
+    p_curr = plan("그럼 당기 영업이익률 얼마야?", compare_ctx, _deadline(), repository=router_repo)
+    assert (p_curr.state, p_curr.intent, p_curr.period, p_curr.corp_codes) == (
+        "READY",
+        "COMPARE",
+        "current",
+        ("00126380", "00164779"),
+    )
+    p_prev = plan("그 두 기업 전기 부채비율 얼마야?", compare_ctx, _deadline(), repository=router_repo)
+    assert (p_prev.state, p_prev.intent, p_prev.period, p_prev.corp_codes) == (
+        "READY",
+        "COMPARE",
+        "previous",
+        ("00126380", "00164779"),
+    )
