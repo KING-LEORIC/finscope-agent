@@ -79,6 +79,7 @@ LLM_PLAN_SCHEMA: dict[str, Any] = {
         "needs_analysis",
         "company_queries",
         "search_request",
+        "unparsed_conditions",
         "message",
     ],
     "properties": {
@@ -94,6 +95,7 @@ LLM_PLAN_SCHEMA: dict[str, Any] = {
         "needs_analysis": {"type": "boolean"},
         "company_queries": {"type": "array", "items": {"type": "string"}},
         "search_request": {"anyOf": [_LLM_SEARCH_REQUEST, {"type": "null"}]},
+        "unparsed_conditions": {"type": "array", "items": {"type": "string"}},
         "message": {"type": "string"},
     },
 }
@@ -474,6 +476,30 @@ _EXPLICIT_RANK = re.compile(
     r"상위|하위|순위|\d+\s*위\s*까지|\b(?:top|bottom)\s+(?:\d|companies\b|firms\b|stocks\b|businesses\b)",
     re.IGNORECASE,
 )
+# 순수 단일 코드 상세 조회만 LLM 호출 전 결정적 패스트패스로 허용한다.
+_FAST_CODE_DETAIL_RE = re.compile(
+    r"^(?:(?P<prefix_period>전전기|전기|당기|2기\s*전)(?:[에의은는이가만도]|으로|로|\s*기준(?:으로)?)?\s+)?"
+    r"(?:(?:종목|기업)\s*코드\s*:?\s*)?(?P<code>[0-9]{8}|[0-9A-Z]{6})"
+    r"(?:\s*(?:의\s*)?(?:(?P<suffix_period>전전기|전기|당기|2기\s*전)(?:[에의은는이가만도]|으로|로|\s*기준(?:으로)?)?\s+)?"
+    r"(?:상세(?:\s*재무)?(?:\s*정보)?|재무\s*(?:제표|상태|현황|정보)|정보)"
+    r"(?:\s*(?:을|를|은|는)?\s*(?:보여|알려|조회\s*해)(?:\s*(?:줘|주세요))?)?)?[?.!]*$"
+)
+_EXPLICIT_PAGE_RE = re.compile(r"\d+\s*(?:페이지|쪽)|\bpage\s*\d+", re.IGNORECASE)
+_NAME_KEYWORD_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?P<kw>[A-Za-z0-9가-힣&㈜().-]+?)\s*(?:이?란|이라는|라고\s*하는)\s*"
+        r"(?:이름(?:이|을)?\s*)?(?:붙은|들어간|포함(?:된|한)?|가진)"
+    ),
+    re.compile(
+        r"이름(?:에|이)\s*(?P<kw>[A-Za-z0-9가-힣&㈜().-]+?)\s*(?:이|가|을|를|으로|로)?\s*"
+        r"(?:들어간|들어가|포함(?:된|한)?|붙은|있는|시작하는)"
+    ),
+    re.compile(
+        r"(?P<kw>[A-Za-z0-9가-힣&㈜().-]+?)\s*(?:이|가)?\s*"
+        r"(?:들어간|포함(?:된|한)?)\s*(?:기업|회사|종목|상장사)"
+    ),
+    _QUERY_GROUP_CUE_RE,
+)
 
 
 @dataclass
@@ -671,7 +697,7 @@ def validate_query_plan(plan_obj: QueryPlan, repository: DataRepository) -> Quer
         except CompanyNotFoundError:
             return _clarification("요청한 기업을 찾을 수 없습니다.", period=period)
 
-    if plan_obj.intent == "COMPARE":
+    if plan_obj.intent in ("COMPARE", "ANALYZE") and len(companies) >= 2:
         base = companies[0]
         for comp in companies[1:]:
             if (comp.currency, comp.fs_div, comp.bsns_year, comp.reprt_code) != (
@@ -1294,10 +1320,12 @@ class AgentRouter:
         *,
         retry_budget: RetryBudget | None = None,
     ) -> QueryPlan:
-        """질문 형식과 지원 범위를 확인한 뒤 규칙으로 계획을 만든다.
+        """보안 가드 → 최소 패스트패스 → LLM 우선 해석 → 규칙 fallback 순으로 계획을 만든다.
 
-        일치하는 규칙이 없을 때 설정된 LLM으로 해석을 시도한다.
-        생성한 계획은 같은 검증 함수를 거쳐 반환한다.
+        1) 입력 형식·보안/미지원 가드는 LLM 호출 전에 최우선 차단한다.
+        2) 모호성이 없는 단일 코드/결산연도 단건 조회만 결정적 패스트패스로 처리한다.
+        3) 일반 자연어는 LLM이 먼저 해석하되 서버가 DB·스키마·조건 누락을 엄격 검증한다.
+        4) LLM 미설정 또는 실패·타임아웃 시 기존 규칙 엔진으로 fallback한다.
         """
         start = self._clock()
         if (
@@ -1321,32 +1349,80 @@ class AgentRouter:
                 )
                 return result
 
-        rule_plan = self._plan_by_rules(q, context)
-        if rule_plan is not None:
-            validated = validate_query_plan(rule_plan, self._repository)
+        if (fast_plan := self._plan_fast_path(q)) is not None:
+            validated = validate_query_plan(fast_plan, self._repository)
             logger.info(
-                "router_plan source=rule state=%s intent=%s elapsed_ms=%.1f",
+                "router_plan source=fast_path state=%s intent=%s elapsed_ms=%.1f",
                 validated.state,
                 validated.intent,
                 (self._clock() - start) * 1000,
             )
             return validated
 
-        if self._llm_client is None:
-            return _clarification(
-                "질문 의도를 정확히 파악하지 못했습니다. 기업명이나 검색 조건을 구체적으로 입력해 주세요."
+        if self._llm_client is not None:
+            budget = retry_budget if retry_budget is not None else RetryBudget(remaining=1)
+            llm_plan, llm_failed = self._plan_by_llm(q, context, deadline, budget)
+            if llm_plan is not None:
+                validated = validate_query_plan(llm_plan, self._repository)
+                logger.info(
+                    "router_plan source=llm state=%s intent=%s elapsed_ms=%.1f",
+                    validated.state,
+                    validated.intent,
+                    (self._clock() - start) * 1000,
+                )
+                return validated
+            if llm_failed and self._clock() >= deadline:
+                return _clarification(
+                    "요청 처리 시간이 초과되었습니다. 다시 시도해 주세요."
+                )
+
+        rule_plan = self._plan_by_rules(q, context)
+        if rule_plan is not None:
+            validated = validate_query_plan(rule_plan, self._repository)
+            source = "rule_fallback" if self._llm_client is not None else "rule"
+            logger.info(
+                "router_plan source=%s state=%s intent=%s elapsed_ms=%.1f",
+                source,
+                validated.state,
+                validated.intent,
+                (self._clock() - start) * 1000,
+            )
+            return validated
+
+        return _clarification(
+            "질문 의도를 정확히 파악하지 못했습니다. 기업명이나 검색 조건을 구체적으로 입력해 주세요."
+        )
+
+    def _plan_fast_path(self, q: str) -> QueryPlan | None:
+        """모호성이 없는 단일 코드 상세 조회 및 단일 기업 결산연도 단건 조회만 즉시 확정한다."""
+        if code_match := _FAST_CODE_DETAIL_RE.fullmatch(q):
+            raw_period = code_match["prefix_period"] or code_match["suffix_period"]
+            period: Period = _PERIOD_NAMES.get(raw_period, "current") if raw_period else "current"
+            res = resolve_company_target(code_match["code"].upper(), self._repository)
+            if res.company is None:
+                return _company_clarification(code_match["code"], res, period)
+            return QueryPlan(
+                state="READY",
+                intent="DETAIL",
+                search_request=None,
+                corp_codes=(res.company.corp_code,),
+                period=period,
+                needs_analysis=False,
+                message="",
             )
 
-        budget = retry_budget if retry_budget is not None else RetryBudget(remaining=1)
-        llm_plan = self._plan_by_llm(q, context, deadline, budget)
-        validated = validate_query_plan(llm_plan, self._repository)
-        logger.info(
-            "router_plan source=llm state=%s intent=%s elapsed_ms=%.1f",
-            validated.state,
-            validated.intent,
-            (self._clock() - start) * 1000,
-        )
-        return validated
+        explicit_period = _extract_explicit_period(q)
+        period = explicit_period or "current"
+        direct = self._plan_value_lookup(q, period)
+        # 순수 단일 기업 단건 수치 조회가 READY로 확정될 때만 패스트패스하고, 모호·후속·복합 질문은 LLM으로 넘긴다.
+        if (
+            direct is not None
+            and direct.state == "READY"
+            and direct.intent == "DETAIL"
+            and direct.value_lookup is not None
+        ):
+            return direct
+        return None
 
     def _plan_by_rules(self, q: str, context: Context) -> QueryPlan | None:
         """비교, 특정 기업 지표 조회, 조건 검색, 상세·분석 순으로 해석한다.
@@ -1521,12 +1597,14 @@ class AgentRouter:
             )
         fs_div = _extract_fs_div(q)
         sort_cue = _SORT_CUE_RE.search(q)
+        name_query = _extract_search_name_query(q)
         is_search = bool(
             filters
             or trends
             or fs_div is not None
             or currency != "KRW"
             or sort_cue
+            or name_query is not None
             or _SEARCH_KW_RE.search(q)
         )
         if is_search:
@@ -1537,6 +1615,7 @@ class AgentRouter:
                 or fs_div
                 or currency != "KRW"
                 or sort_cue
+                or name_query is not None
                 or re.search(r"원화|\bKRW\b|전체\s*기업", q, re.IGNORECASE)
             ):
                 return _clarification(
@@ -1560,7 +1639,7 @@ class AgentRouter:
                     "순위 조회는 1~100개로 지정해 주세요.", period=period
                 )
             req: SearchRequest = {
-                "query": "",
+                "query": name_query or "",
                 "currency": currency,
                 "fs_div": fs_div,
                 "period": period,
@@ -1710,30 +1789,33 @@ class AgentRouter:
 
     def _plan_by_llm(
         self, q: str, context: Context, deadline: float, budget: RetryBudget
-    ) -> QueryPlan:
+    ) -> tuple[QueryPlan | None, bool]:
         """질문과 v8.0 문맥(기업·의도·기간·검색 조건)을 LLM에 전달해 구조화된 계획을 받는다.
 
-        전체 마감 시각과 호출별 시간 제한을 적용하고, 공유 재시도 횟수를 사용한다.
-        응답에 포함된 기업명은 저장소에서 실제 기업 코드로 확인한다.
+        반환값 `(plan, failed)`:
+        - 정상 구조화 응답을 받으면 서버 엄격 검증을 거쳐 `(QueryPlan, False)`를 반환한다.
+        - 호출 실패·타임아웃으로 공유 재시도까지 소진하면 `(None, True)`를 반환해 규칙 fallback으로 넘긴다.
         """
         messages = [
             {
                 "role": "system",
                 "content": (
                     "FinSight AI 질의 계획기. 허용 의도는 SEARCH, DETAIL, COMPARE, ANALYZE, UNSUPPORTED만 사용한다. "
-                    "기업명은 company_queries에 문자열로 반환한다. "
-                    "검색 계획에만 search_request를 채우고, 선택하지 않은 조건은 기본값이나 빈 배열을 사용한다. "
-                    "search_request.query는 명시된 기업명이나 코드, 또는 직전 검색 결과 내 그룹·기업 키워드 필터링 전용이다. "
-                    "기업을 지정하지 않은 스크리닝은 query가 빈 문자열이다. "
-                    "회사·지표·조건 문구를 query에 통째로 복사하지 않는다. 지표 임계값은 퍼센트 숫자를 그대로 쓴다. "
-                    "예: debt ratio under 50 percent means key debt_ratio, op lt, value 50. "
+                    "기업명 키워드로 후보 목록을 찾는 질문(예: '삼양이란 이름 붙은 기업 목록', '여기서 SK 관련만 보여줘')은 "
+                    "intent='SEARCH', search_request.query='삼양'/'SK', company_queries=[]로 반환한다. "
+                    "특정 1개 기업의 수치/상세 조회는 intent='DETAIL', company_queries=[기업명 또는 코드], search_request=null로 반환한다. "
+                    "2~5개 기업 비교는 intent='COMPARE', 1~5개 기업 재무 분석은 intent='ANALYZE'다. "
+                    "지표 임계값은 퍼센트 숫자를 그대로 쓴다(예: debt ratio under 50% -> key='debt_ratio', op='lt', value='50'). "
                     "under/below는 lt, at most는 lte, over/above는 gt, at least는 gte다. "
                     "후속 질문 규칙: '그중'/'여기서'/'위 리스트에서'는 직전 검색 조건에 AND 추가(그룹·기업명 필터링 시 query 설정), "
                     "'바꿔줘'/'변경해줘'는 해당 지표의 기존 조건만 교체하고 나머지 조건·기간을 유지한다. "
+                    "조건이나 기간이 바뀌는 후속 검색은 page=1로 초기화한다. "
                     "독립 질문에는 이전 검색 조건을 자동 적용하지 않는다. "
-                    "기간만 단독 지정('그럼 당기는?')하거나 기준이 모호하면 NEED_CLARIFICATION으로 반환한다. "
-                    "영어 회사명은 company_queries에 그대로 쓰고, fiscal period 표현은 period에 반영한다. "
-                    "영어의 단순 지표 숫자 조회는 DETAIL, explain/analyze는 ANALYZE, compare는 COMPARE로 처리한다."
+                    "기간만 단독 지정('그럼 당기는?')하거나 기준이 모호하면 state='NEED_CLARIFICATION'을 반환한다. "
+                    "중요(조건 누락 금지): OR 조건, 2기/4기 추세, 매출·영업이익 외 추세, 외화 전체/EUR, 통화·단위 불일치 등 "
+                    "해석하거나 지원하지 않는 조건이 하나라도 있으면 그 조건을 빼고 READY로 만들지 말고 "
+                    "unparsed_conditions에 해당 조건을 문자열로 담고 state='NEED_CLARIFICATION'으로 반환하라. "
+                    "모든 조건을 정확히 반영한 경우에만 unparsed_conditions=[]로 반환한다."
                 ),
             },
             {
@@ -1746,9 +1828,7 @@ class AgentRouter:
         while True:
             now = self._clock()
             if now >= deadline:
-                return _clarification(
-                    "요청 처리 시간이 초과되었습니다. 다시 시도해 주세요."
-                )
+                return None, True
             call_deadline = min(deadline, now + self._llm_call_timeout)
             try:
                 raw_plan = self._llm_client.complete_json(
@@ -1759,9 +1839,7 @@ class AgentRouter:
                 logger.warning("router_llm_error error_code=%s", type(exc).__name__)
                 if self._clock() < deadline and budget.consume():
                     continue
-                return _clarification(
-                    "질문을 해석하지 못했습니다. 조건을 구체적으로 다시 입력해 주세요."
-                )
+                return None, True
 
         state = raw_plan.get("state")
         intent = raw_plan.get("intent", "SEARCH")
@@ -1769,44 +1847,111 @@ class AgentRouter:
         if period not in VALID_PERIODS:
             period = "current"
         message = str(raw_plan.get("message", ""))
+        unparsed = [
+            str(item).strip()
+            for item in (raw_plan.get("unparsed_conditions") or [])
+            if str(item).strip()
+        ]
 
         if state == "UNSUPPORTED" or intent == "UNSUPPORTED":
-            return _unsupported(message or "지원하지 않는 요청입니다.")
+            return _unsupported(message or "지원하지 않는 요청입니다."), False
+        # 조건 누락 차단: 미해석 조건이 하나라도 있으면 LLM이 READY를 반환해도 재질문으로 차단한다.
+        if unparsed:
+            return (
+                _clarification(
+                    message
+                    or f"해석하거나 지원하지 않는 조건({', '.join(unparsed[:3])})이 포함되어 있습니다. 조건을 확인해 주세요.",
+                    period=period,
+                ),
+                False,
+            )
         if state != "READY":
-            return _clarification(
-                message or "요청 조건을 구체적으로 입력해 주세요.", period=period
+            return (
+                _clarification(
+                    message or "요청 조건을 구체적으로 입력해 주세요.", period=period
+                ),
+                False,
             )
 
         if intent == "SEARCH":
             request = raw_plan.get("search_request")
-            name = request.get("query") if isinstance(request, dict) else None
+            if not isinstance(request, dict):
+                return _clarification("검색 조건이 누락되었습니다.", period=period), False
+            name = request.get("query")
             if isinstance(name, str) and (name := name.strip()):
-                # 모델이 넣은 회사명만 확인한다. 불명확한 대상을 지워 전수 검색으로 바꾸지 않는다.
+                base_query = str((context.get("last_search") or {}).get("query", "")).strip()
+                in_question = name.casefold() in q.casefold()
+                from_context = bool(base_query) and name.casefold() == base_query.casefold()
+                if not (in_question or from_context):
+                    return (
+                        _clarification(
+                            "기업명과 재무 검색 조건을 구분해 입력해 주세요.",
+                            period=period,
+                        ),
+                        False,
+                    )
+                repo_matches = self._repository.resolve(name)
                 resolution = resolve_company_target(name, self._repository)
-                if name.casefold() not in q.casefold():
-                    return _clarification(
-                        "기업명과 재무 검색 조건을 구분해 입력해 주세요.", period=period
-                    )
-                if resolution.company is not None:
+                if repo_matches:
+                    # 단일 약칭/코드 매칭이 아닌 일반 키워드('삼양', 'SK')는 부분 일치 검색어로 그대로 유지한다.
+                    if (
+                        resolution.company is not None
+                        and name.casefold() not in resolution.company.corp_name.casefold()
+                    ):
+                        request = {**request, "query": resolution.company.corp_code}
+                    else:
+                        request = {**request, "query": name}
+                elif resolution.company is not None:
                     request = {**request, "query": resolution.company.corp_code}
-                elif context.get(
-                    "last_search"
-                ) is not None and self._repository.resolve(name):
-                    # 검색 후속 질문에서 그룹/키워드 필터링('SK 관련')이면 키워드를 유지한다.
-                    request = {**request, "query": name}
                 else:
-                    return _clarification(
-                        "기업명과 재무 검색 조건을 구분해 입력해 주세요.", period=period
+                    return (
+                        _clarification(
+                            f"'{name}'에 해당하는 상장기업을 찾지 못했습니다. 기업명과 검색 조건을 확인해 주세요.",
+                            period=period,
+                        ),
+                        False,
                     )
-            return QueryPlan(
-                state="READY",
-                intent="SEARCH",
-                search_request=request,
-                corp_codes=(),
-                period=period,
-                needs_analysis=bool(raw_plan.get("needs_analysis", False)),
-                message=message,
-                rank_only=bool(_EXPLICIT_RANK.search(q)),
+
+            if (guard_msg := _validate_llm_search_guards(q, context, request)) is not None:
+                return _clarification(guard_msg, period=period), False
+
+            # v8.0 후속 검색에서 조건/기간이 바뀌거나 페이지 번호가 없으면 page=1을 강제한다.
+            last_search = context.get("last_search")
+            if last_search is not None:
+                changed = (
+                    request.get("query", "") != last_search.get("query", "")
+                    or request.get("currency", "KRW") != last_search.get("currency", "KRW")
+                    or request.get("fs_div") != last_search.get("fs_div")
+                    or request.get("filters", []) != last_search.get("filters", [])
+                    or request.get("trends", []) != last_search.get("trends", [])
+                    or request.get("sort") != last_search.get("sort")
+                    or period != _context_period(context)
+                )
+                if changed or _EXPLICIT_PAGE_RE.search(q) is None:
+                    request = {**request, "page": 1}
+            elif _EXPLICIT_PAGE_RE.search(q) is None and request.get("page", 1) != 1:
+                request = {**request, "page": 1}
+
+            return (
+                QueryPlan(
+                    state="READY",
+                    intent="SEARCH",
+                    search_request=request,
+                    corp_codes=(),
+                    period=period,
+                    needs_analysis=bool(raw_plan.get("needs_analysis", False)),
+                    message=message,
+                    rank_only=bool(_EXPLICIT_RANK.search(q)),
+                ),
+                False,
+            )
+
+        if _PERIOD_ONLY_FOLLOWUP_RE.fullmatch(q):
+            return (
+                _clarification(
+                    "조회할 지표나 검색 조건을 함께 입력해 주세요.", period=period
+                ),
+                False,
             )
 
         queries = raw_plan.get("company_queries") or []
@@ -1814,10 +1959,7 @@ class AgentRouter:
         for item in queries:
             res = resolve_company_target(str(item), self._repository)
             if res.status != "resolved" or res.company is None:
-                return _clarification(
-                    "기업명을 명확히 확인할 수 없습니다. 정확한 기업명 또는 코드를 입력해 주세요.",
-                    period=period,
-                )
+                return _company_clarification(str(item), res, period), False
             resolved_codes.append(res.company.corp_code)
 
         needs_analysis = bool(raw_plan.get("needs_analysis", intent == "ANALYZE"))
@@ -1826,15 +1968,86 @@ class AgentRouter:
             needs_analysis = bool(
                 english_metric_keys(q) or _ENGLISH_ANALYSIS_CUE.search(q)
             )
-        return QueryPlan(
-            state="READY",
-            intent=intent,
-            search_request=None,
-            corp_codes=tuple(resolved_codes),
-            period=period,
-            needs_analysis=needs_analysis,
-            message=message,
+        return (
+            QueryPlan(
+                state="READY",
+                intent=intent,
+                search_request=None,
+                corp_codes=tuple(resolved_codes),
+                period=period,
+                needs_analysis=needs_analysis,
+                message=message,
+            ),
+            False,
         )
+
+
+def _extract_search_name_query(question: str) -> str | None:
+    """'삼양이란 이름 붙은 기업 목록', 'SK 계열사 목록' 등에서 기업명 검색 키워드를 추출한다."""
+    for pat in _NAME_KEYWORD_PATTERNS:
+        if match := pat.search(question):
+            kw = match["kw"].strip(" '\"‘’“”,./?!")
+            if (
+                kw
+                and len(kw) <= 100
+                and kw.casefold() not in _QUERY_STOPWORDS
+                and _METRIC_RE.fullmatch(kw) is None
+            ):
+                return kw
+    return None
+
+
+def _validate_llm_search_guards(
+    q: str, context: Context, request: dict[str, Any]
+) -> str | None:
+    """LLM이 만든 SEARCH 계획에서 누락·무시된 미지원 조건이나 빈 조건 검색을 차단한다."""
+    has_followup_cue = bool(
+        _SEARCH_ADD_CUE_RE.search(q)
+        or _SEARCH_REPLACE_CUE_RE.search(q)
+        or _SEARCH_REUSE_CUE_RE.search(q)
+    )
+    if has_followup_cue and context.get("last_search") is None:
+        return "이전 검색 조건이 없습니다. 먼저 검색 조건을 입력한 뒤 후속 질문을 해 주세요."
+    if _PERIOD_ONLY_FOLLOWUP_RE.fullmatch(q):
+        return "조회할 지표나 검색 조건을 함께 입력해 주세요."
+    if re.search(r"또는|혹은|이거나", q) or _ENGLISH_OR_SEARCH.search(q):
+        return "검색은 동시에 만족하는 조건만 지원합니다. 적용할 조건을 지정해 주세요."
+    if _FOREIGN_GROUP_RE.search(q) or re.search(r"\bEUR\b|유로", q, re.IGNORECASE):
+        return "검색 통화를 KRW, USD, CNY, JPY 중 하나로 선택해 주세요."
+    if request.get("currency", "KRW") != "KRW" and re.search(r"\d\s*(?:억\s*|조\s*)?원", q):
+        return "금액 조건의 단위와 조회 통화를 일치시켜 주세요."
+    if _RELATIVE_YEAR_RE.search(q):
+        return "회계연도를 당기·전기·전전기 중에서 지정해 주세요."
+    if any(
+        Decimal(match["count"].replace(",", ".")) != 3
+        for match in _TREND_WINDOW_RE.finditer(q)
+    ):
+        return "연속 추세는 전전기부터 당기까지 3기 기준으로 조회합니다."
+    if (
+        request.get("trends")
+        and (window := _PERIOD_RANGE_RE.search(q))
+        and window.groups() != ("전전기", "당기")
+    ):
+        return "연속 추세는 전전기부터 당기까지 3기 기준으로 조회합니다."
+
+    has_condition = bool(
+        str(request.get("query", "")).strip()
+        or request.get("filters")
+        or request.get("trends")
+        or request.get("fs_div") is not None
+        or request.get("currency", "KRW") != "KRW"
+    )
+    if not has_condition and not (
+        _SORT_CUE_RE.search(q)
+        or _EXPLICIT_RANK.search(q)
+        or re.search(
+            r"원화|\bKRW\b|전체\s*기업|모든\s*기업|전수|\ball\s+companies\b|\bsort\s+by\b|\border\s+by\b",
+            q,
+            re.IGNORECASE,
+        )
+    ):
+        return "검색할 기업명, 재무 조건 또는 정렬 기준을 구체적으로 입력해 주세요."
+    return None
 
 
 def plan(
