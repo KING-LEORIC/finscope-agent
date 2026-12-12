@@ -1639,7 +1639,12 @@ class AgentRouter:
             if year_match
             else _COMPANY_TOKEN_PERIOD_RE.sub(" ", question)
         )
-        match = _VALUE_LOOKUP_RE.fullmatch(text.strip())
+        stripped = text.strip()
+        # 기업명 없는 후속 질문('그럼 부채비율 얼마야?', '이 기업 영업이익률 얼마인가요?' 등)은
+        # _plan_followup_metric으로 넘겨야 하므로 직접 수치 조회에서 가로채지 않는다.
+        if year_match is None and _FOLLOWUP_METRIC_RE.fullmatch(stripped) is not None:
+            return None
+        match = _VALUE_LOOKUP_RE.fullmatch(stripped)
         if match is None or (year_match is None and not match["spoken"]):
             return None
         target = _clean_company_token(match["company"])
