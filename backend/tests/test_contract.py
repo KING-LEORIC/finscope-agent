@@ -14,8 +14,10 @@ from pydantic import ValidationError
 
 from app.core import schemas
 from app.core.errors import InternalDomainError
-from app.core.internal_models import DetailResult
-from app.core.semantic_rules import check_semantics
+from app.core.internal_models import DetailResult, Median
+from app.core.semantic_rules import METRIC_KEYS, check_semantics
+from app.finance.screening import build_index as build_screen_index
+from app.finance.screening import search as run_screen_search
 from tests.conftest import MOCK_EXAMPLES_PATH, _decode_internal
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -253,6 +255,10 @@ def test_live_client_7_apis_conform_to_api_contract(client: TestClient) -> None:
         data = res.json()
         _validate_schema(model, data)
         check_semantics(model, data)
+        if model == "SearchResult":
+            assert len(data["medians"]) == 6
+        elif model == "AgentResponse" and data["search"] is not None:
+            assert len(data["search"]["medians"]) == 6
 
 
 def test_v8_context_negative_mutations_and_serialization(client: TestClient) -> None:
@@ -298,3 +304,69 @@ def test_v8_context_negative_mutations_and_serialization(client: TestClient) -> 
     stale_detail["context"]["last_search"] = deepcopy(base_ctx["last_search"])
     with pytest.raises(ValidationError):
         schemas.AgentResponse.model_validate(stale_detail)
+
+
+def test_search_result_medians_serialization_omission_and_negative_mutations() -> None:
+    """SearchResult.medians 직렬화(ROUND_HALF_UP·-0.00 정규화), 미설정 키 생략 및 부정 변이 차단을 검증한다."""
+    assert schemas.to_wire_median(Median("operating_margin", Decimal("13.075"), 2)).value == "13.08"
+    assert schemas.to_wire_median(Median("operating_margin", Decimal("-0.001"), 1)).value == "0.00"
+    assert schemas.to_wire_median(Median("roe", None, 0)).value is None
+
+    # 기존 48개 fixture처럼 medians가 생략된 응답은 유효하며, 직렬화 시 키 자체를 생략한다.
+    legacy_search = deepcopy(MOCK_EXAMPLES["search_response"])
+    assert "medians" not in legacy_search
+    _validate_schema("SearchResult", legacy_search)
+    wire_legacy = schemas.SearchResult.model_validate(legacy_search)
+    assert "medians" not in wire_legacy.model_dump(mode="json")
+
+    # 1) 명시적 null 차단
+    null_medians = deepcopy(legacy_search)
+    null_medians["medians"] = None
+    with pytest.raises(JsonSchemaValidationError):
+        _validate_schema("SearchResult", null_medians)
+    with pytest.raises(ValidationError):
+        schemas.SearchResult.model_validate(null_medians)
+
+    # 2) 지표 키 누락·중복 차단
+    dup_medians = deepcopy(legacy_search)
+    dup_medians["medians"] = deepcopy(legacy_search["averages"])
+    dup_medians["medians"][-1]["key"] = "operating_margin"
+    with pytest.raises(JsonSchemaValidationError):
+        _validate_schema("SearchResult", dup_medians)
+    with pytest.raises(ValidationError):
+        schemas.SearchResult.model_validate(dup_medians)
+
+    # 3) count > total 및 (value is None) != (count == 0) 모순 차단
+    bad_count = deepcopy(legacy_search)
+    bad_count["medians"] = deepcopy(legacy_search["averages"])
+    bad_count["medians"][0]["count"] = bad_count["total"] + 1
+    with pytest.raises(ValidationError):
+        schemas.SearchResult.model_validate(bad_count)
+    with pytest.raises(ValueError):
+        check_semantics("SearchResult", bad_count)
+
+    bad_null_pair = deepcopy(legacy_search)
+    bad_null_pair["medians"] = deepcopy(legacy_search["averages"])
+    bad_null_pair["medians"][0]["value"] = None
+    bad_null_pair["medians"][0]["count"] = 1
+    with pytest.raises(ValidationError):
+        schemas.SearchResult.model_validate(bad_null_pair)
+
+
+def test_screening_to_wire_search_result_medians_integration(fake_repository) -> None:
+    """실제 screening.py 계산 결과가 schemas.to_wire_search_result() 및 계약 검증을 통과한다."""
+    index = build_screen_index(fake_repository)
+    internal_res = run_screen_search(index, schemas.SearchRequest().to_internal())
+    wire_res = schemas.to_wire_search_result(internal_res)
+    payload = wire_res.model_dump(mode="json")
+
+    _validate_schema("SearchResult", payload)
+    check_semantics("SearchResult", payload)
+    assert [m["key"] for m in payload["medians"]] == list(METRIC_KEYS)
+
+    # 0건 검색에서도 6개 medians(value=None, count=0)가 계약을 통과해야 한다.
+    empty_internal = run_screen_search(index, schemas.SearchRequest(currency="JPY").to_internal())
+    empty_payload = schemas.to_wire_search_result(empty_internal).model_dump(mode="json")
+    _validate_schema("SearchResult", empty_payload)
+    check_semantics("SearchResult", empty_payload)
+    assert all(m["value"] is None and m["count"] == 0 for m in empty_payload["medians"])
