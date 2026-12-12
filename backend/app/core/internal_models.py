@@ -168,7 +168,7 @@ class SearchResult:
     rows: tuple[SearchRow, ...]
     averages: tuple[Average, ...]
     warnings: tuple[str, ...]
-    # 이 필드는 내부 집계용이다. 공개 검색 응답은 기존 averages를 직렬화한다.
+    # 필터를 통과한 전체 표본의 지표별 중앙값(HTTP wire 직렬화 시 비어 있으면 키 생략).
     medians: tuple[Median, ...] = ()
 
 
