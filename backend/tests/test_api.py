@@ -10,6 +10,7 @@ from app.api.deps import get_finance_service, get_generator, get_ready_state
 from app.core.config import ConfigurationError, Settings
 from app.core.errors import DataNotReadyError
 from app.core.internal_models import DetailResult, Evidence
+from app.core.semantic_rules import METRIC_KEYS
 from app.main import ReadyState, create_app
 from tests.conftest import (
     MOCK_EXAMPLES_PATH,
@@ -109,6 +110,12 @@ def test_search_initial_empty_body_and_strict_422(client: TestClient) -> None:
     assert data["applied"]["page"] == 1
     assert data["applied"]["page_size"] == 20
     assert "UNIT_SCALE_UNVERIFIED" in data["warnings"]
+    assert len(data["medians"]) == 6
+    assert {m["key"] for m in data["medians"]} == set(METRIC_KEYS)
+    assert all(
+        0 <= m["count"] <= data["total"] and (m["value"] is None) == (m["count"] == 0)
+        for m in data["medians"]
+    )
 
     assert client.post("/api/v1/companies/search", json={"currency": "EUR"}).status_code == 422
     assert client.post("/api/v1/companies/search", json={"unknown_key": 123}).status_code == 422
