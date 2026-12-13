@@ -1,8 +1,8 @@
-"""v7.1: 합성 wire fixture -> 내부 Python 객체의 전달 형태 확인.
+"""v8.1: 합성 wire fixture -> 내부 Python 객체의 전달 형태 확인.
 실제 앱, 원본 데이터, 계산 서비스 또는 범용 직렬화 구현이 아니다.
 """
 import json
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, MISSING
 from decimal import Decimal
 from pathlib import Path
 from types import UnionType
@@ -10,7 +10,7 @@ from typing import get_args, get_origin, get_type_hints
 
 from internal_contract import (
     AccountBundle, AgentResponse, AnalysisFacts, CompareResult, DataRepository,
-    DetailResult, Evidence, SearchResult, AccountKey, Period,
+    DetailResult, Evidence, SearchResult, AccountKey, Period, Median, MetricKey, QueryPlan, ValueLookup,
 )
 
 
@@ -27,7 +27,7 @@ def decode(tp, obj):
         return tuple(decode(args[0], v) for v in obj)
     if is_dataclass(tp):
         hints = get_type_hints(tp)
-        return tp(**{f.name: decode(hints[f.name], obj[f.name]) for f in fields(tp)})
+        return tp(**{f.name: decode(hints[f.name], obj[f.name]) for f in fields(tp) if f.name in obj or (f.default is MISSING and f.default_factory is MISSING)})
     return obj
 
 
@@ -77,6 +77,16 @@ def main():
     search = decode(SearchResult, mock['search_initial_response'])
     assert search.applied['page_size'] == 20 and len(search.averages) == 6
     assert all(len(r.values) == 15 and len(r.series) == 2 for r in search.rows)
+    # 외부 v8.0 fixture에는 medians가 없다. 기본값과 신규 필드 전달을 별도 합성 예제로 확인한다.
+    assert search.medians == () if 'medians' not in mock['search_initial_response'] else len(search.medians) == 6
+    enriched = {**mock['search_initial_response'], 'medians': [
+        {'key': k, 'value': '0', 'count': 1} for k in get_args(MetricKey)]}
+    with_medians = decode(SearchResult, enriched)
+    assert len(with_medians.medians) == 6
+    assert all(isinstance(m, Median) and m.value == Decimal('0') for m in with_medians.medians)
+    plan = QueryPlan('READY', 'DETAIL', None, (detail.company.corp_code,), 'current', False, '',
+                     value_lookup=ValueLookup('revenue', '매출액', 2024))
+    assert not plan.rank_only and plan.value_lookup.period_in(2025) == 'previous'
     compare = decode(CompareResult, mock['compare_response'])
     assert len(compare.differences) == (len(compare.companies) - 1) * 15
     facts = AnalysisFacts(companies=compare.companies, comparison=compare)

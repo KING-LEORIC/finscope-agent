@@ -60,5 +60,37 @@
     "MOCK_DATA",
     "UNIT_SCALE_UNVERIFIED",
     "TREND_ALL_PERIODS"
+  ],
+  "medians": [
+    {
+      "key": "operating_margin",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "net_margin",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "debt_ratio",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "current_ratio",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "revenue_growth",
+      "value": null,
+      "count": 0
+    },
+    {
+      "key": "roe",
+      "value": null,
+      "count": 0
+    }
   ]
 }

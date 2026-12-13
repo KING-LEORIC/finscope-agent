@@ -1,6 +1,9 @@
 """설계 계약과 합성 예시 검증. 실행: python -m pip install jsonschema; python validate_contract.py."""
 from pathlib import Path
+from copy import deepcopy
+from semantic_rules import check_semantics
 import json
+from statistics import median
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 from jsonschema import Draft202012Validator
 
@@ -27,6 +30,31 @@ for name, schema in schemas.items():
     Draft202012Validator.check_schema(schema)
     check(True, name)
 check(len(api['paths']) == 7, '7 endpoints')
+# The four directions are normative in DATA SPEC and the internal interface.
+from examples.internal_contract import TrendDirection
+from typing import get_args
+expected_directions = ('increasing', 'decreasing', 'any_decrease', 'no_decrease')
+check(tuple(schemas['Trend']['properties']['direction']['enum']) == expected_directions, 'wire trend directions')
+check(get_args(TrendDirection) == expected_directions, 'internal trend directions')
+for direction in expected_directions:
+    for key in ('revenue', 'operating_income'):
+        trend = {'key': key, 'direction': direction}
+        validate('Trend', trend)
+        validate('SearchRequest', {'trends': [trend]})
+        applied = deepcopy(mock['search_empty_response']['applied'])
+        applied['trends'] = [trend]
+        validate('AppliedSearch', applied)
+        result = deepcopy(mock['search_empty_response'])
+        result['applied'] = applied
+        validate('SearchResult', result)
+        check_semantics('SearchResult', result)
+        context_search = {k: applied[k] for k in ('query', 'currency', 'fs_div', 'filters', 'trends', 'sort')}
+        validate('ContextSearch', context_search)
+        context = {'corp_codes': [], 'last_intent': 'SEARCH', 'last_period': applied['period'], 'last_search': context_search}
+        validate('Context', context)
+        validate('AgentRequest', {'question': '그 조건 그대로 전기로', 'context': context})
+        check(not validator({'$ref': '#/components/schemas/SearchRequest'}).is_valid({'trends': [trend, trend]}), 'duplicate trend')
+check(not validator({'$ref': '#/components/schemas/Trend'}).is_valid({'key': 'revenue', 'direction': 'unknown'}), 'unknown trend direction')
 for path, methods in api['paths'].items():
     for operation in methods.values():
         if 'requestBody' in operation:
@@ -98,6 +126,9 @@ for row,d in zip(search['rows'],all_details):
 for avg in search['averages']:
     vals=[exact_metric(d,avg['key'],'current') for d in all_details];vals=[v for v in vals if v is not None]
     check(avg['count']==len(vals) and number(avg['value'])==rounded(sum(vals)/len(vals)),'average')
+for med in search['medians']:
+    vals=[exact_metric(d,med['key'],'current') for d in all_details]; vals=[v for v in vals if v is not None]
+    check(med['count']==len(vals) and number(med['value'])==rounded(median(vals) if vals else None),'median')
 compare=mock['compare_response'];check(len(compare['differences'])==15,'difference count')
 for diff in compare['differences']:
     key=diff['key'];a,b=all_details[:2]

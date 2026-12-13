@@ -938,6 +938,38 @@
       "MOCK_DATA",
       "UNIT_SCALE_UNVERIFIED",
       "TREND_ALL_PERIODS"
+    ],
+    "medians": [
+      {
+        "key": "operating_margin",
+        "value": "9.00",
+        "count": 3
+      },
+      {
+        "key": "net_margin",
+        "value": "9.00",
+        "count": 3
+      },
+      {
+        "key": "debt_ratio",
+        "value": "57.14",
+        "count": 2
+      },
+      {
+        "key": "current_ratio",
+        "value": "200.00",
+        "count": 2
+      },
+      {
+        "key": "revenue_growth",
+        "value": "0.00",
+        "count": 3
+      },
+      {
+        "key": "roe",
+        "value": "7.04",
+        "count": 2
+      }
     ]
   },
   "detail_response": {
@@ -5804,6 +5836,38 @@
         "MOCK_DATA",
         "UNIT_SCALE_UNVERIFIED",
         "TREND_ALL_PERIODS"
+      ],
+      "medians": [
+        {
+          "key": "operating_margin",
+          "value": "9.00",
+          "count": 3
+        },
+        {
+          "key": "net_margin",
+          "value": "9.00",
+          "count": 3
+        },
+        {
+          "key": "debt_ratio",
+          "value": "57.14",
+          "count": 2
+        },
+        {
+          "key": "current_ratio",
+          "value": "200.00",
+          "count": 2
+        },
+        {
+          "key": "revenue_growth",
+          "value": "0.00",
+          "count": 3
+        },
+        {
+          "key": "roe",
+          "value": "7.04",
+          "count": 2
+        }
       ]
     },
     "detail": null,
@@ -9100,6 +9164,38 @@
       "MOCK_DATA",
       "UNIT_SCALE_UNVERIFIED",
       "TREND_ALL_PERIODS"
+    ],
+    "medians": [
+      {
+        "key": "operating_margin",
+        "value": null,
+        "count": 0
+      },
+      {
+        "key": "net_margin",
+        "value": null,
+        "count": 0
+      },
+      {
+        "key": "debt_ratio",
+        "value": null,
+        "count": 0
+      },
+      {
+        "key": "current_ratio",
+        "value": null,
+        "count": 0
+      },
+      {
+        "key": "revenue_growth",
+        "value": null,
+        "count": 0
+      },
+      {
+        "key": "roe",
+        "value": null,
+        "count": 0
+      }
     ]
   },
   "error_422": {
@@ -15818,6 +15914,38 @@
       "MOCK_DATA",
       "UNIT_SCALE_UNVERIFIED",
       "TREND_ALL_PERIODS"
+    ],
+    "medians": [
+      {
+        "key": "operating_margin",
+        "value": "9.00",
+        "count": 3
+      },
+      {
+        "key": "net_margin",
+        "value": "9.00",
+        "count": 3
+      },
+      {
+        "key": "debt_ratio",
+        "value": "57.14",
+        "count": 2
+      },
+      {
+        "key": "current_ratio",
+        "value": "200.00",
+        "count": 2
+      },
+      {
+        "key": "revenue_growth",
+        "value": "0.00",
+        "count": 3
+      },
+      {
+        "key": "roe",
+        "value": "7.04",
+        "count": 2
+      }
     ]
   },
   "analysis_llm_response": {
@@ -16771,6 +16899,38 @@
         "MOCK_DATA",
         "UNIT_SCALE_UNVERIFIED",
         "TREND_ALL_PERIODS"
+      ],
+      "medians": [
+        {
+          "key": "operating_margin",
+          "value": "9.00",
+          "count": 3
+        },
+        {
+          "key": "net_margin",
+          "value": "9.00",
+          "count": 3
+        },
+        {
+          "key": "debt_ratio",
+          "value": "57.14",
+          "count": 2
+        },
+        {
+          "key": "current_ratio",
+          "value": "200.00",
+          "count": 2
+        },
+        {
+          "key": "revenue_growth",
+          "value": "0.00",
+          "count": 3
+        },
+        {
+          "key": "roe",
+          "value": "7.04",
+          "count": 2
+        }
       ]
     },
     "detail": null,
@@ -17855,6 +18015,38 @@
     "warnings": [
       "MOCK_DATA",
       "UNIT_SCALE_UNVERIFIED"
+    ],
+    "medians": [
+      {
+        "key": "operating_margin",
+        "value": "9.00",
+        "count": 3
+      },
+      {
+        "key": "net_margin",
+        "value": "9.00",
+        "count": 3
+      },
+      {
+        "key": "debt_ratio",
+        "value": "57.14",
+        "count": 2
+      },
+      {
+        "key": "current_ratio",
+        "value": "200.00",
+        "count": 2
+      },
+      {
+        "key": "revenue_growth",
+        "value": "0.00",
+        "count": 3
+      },
+      {
+        "key": "roe",
+        "value": "7.04",
+        "count": 2
+      }
     ]
   },
   "agent_followup_add_200_response": {
@@ -18785,6 +18977,38 @@
         "MOCK_DATA",
         "UNIT_SCALE_UNVERIFIED",
         "TREND_ALL_PERIODS"
+      ],
+      "medians": [
+        {
+          "key": "operating_margin",
+          "value": "9.00",
+          "count": 3
+        },
+        {
+          "key": "net_margin",
+          "value": "9.00",
+          "count": 3
+        },
+        {
+          "key": "debt_ratio",
+          "value": "57.14",
+          "count": 2
+        },
+        {
+          "key": "current_ratio",
+          "value": "200.00",
+          "count": 2
+        },
+        {
+          "key": "revenue_growth",
+          "value": "0.00",
+          "count": 3
+        },
+        {
+          "key": "roe",
+          "value": "7.04",
+          "count": 2
+        }
       ]
     },
     "detail": null,

@@ -33,6 +33,7 @@ const searchOK = (r: SearchResult) => {
     r.rows.length===Math.max(0,Math.min(r.page_size,r.total-(r.page-1)*r.page_size)) &&
     unique(r.rows.map(x=>x.company.corp_code)) && sameSet(r.averages.map(x=>x.key),metrics) &&
     r.averages.every(x=>x.count>=0&&x.count<=r.total&&(x.value===null)===(x.count===0)) &&
+    (r.medians===undefined || (Array.isArray(r.medians) && sameSet(r.medians.map(x=>x.key),metrics) && r.medians.every(x=>x.count>=0&&x.count<=r.total&&(x.value===null)===(x.count===0)))) &&
     r.rows.every(row=>row.company.currency===a.currency && (a.fs_div===null||row.company.fs_div===a.fs_div) &&
       sameSet(row.values.map(slot),keys.map(k=>`${k}:${a.period}`)) &&
       row.values.every(v=>v.unit===(metrics.includes(v.key)?'%':row.company.currency)) &&

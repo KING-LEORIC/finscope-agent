@@ -1,10 +1,10 @@
 # API SPEC | 요청·응답 통합 명세
 
-v8.0 · 2026-12-11 · D 계약 / B·C 생성 로직 / A 화면 연결
+v8.1 · 2026-12-14 · D 계약 / B·C 생성 로직 / A 화면 연결
 
 **사용 방법:** 필요한 API 하나를 선택한다. 요청 → 내부 처리 → 응답 예시 → 전체 필드 → 예외·시험 순서로 읽는다. 중첩 객체는 같은 문서의 공통 모델 링크로 이동한다. 큰 JSON 예시는 발췌이며 실제 구현에는 전체 fixture를 사용한다.
 
-백엔드 내부 Python 입력·출력과 wire 모델의 연결은 [08_INTERNAL_INTERFACE_SPEC.md](08_INTERNAL_INTERFACE_SPEC.md)를 참고한다. 외부 HTTP 경로 및 기존 필수 필드는 v7과 동일하며 v8.0은 Context 선택 필드를 확장한다. v7.2 금액 단위 가정 및 통화 검증을 유지한다. v7.5는 보강 데이터셋으로 전환하며 v7.4의 SQLite 및 상장 매칭·갱신·Repository 내부 정책을 유지한다. 기존 HTTP 경로와 비Agent 계약은 유지한다.
+내부 Python 계약과 HTTP 변환은 [05_INTERNAL_INTERFACE_SPEC.md](05_INTERNAL_INTERFACE_SPEC.md), 데이터 및 계산 기준은 [03_DATA_SPEC.md](03_DATA_SPEC.md), 조회 범위는 [04_DATABASE_SPEC.md](04_DATABASE_SPEC.md)를 참고한다. 이 문서는 외부 HTTP 요청·응답 계약을 정의한다.
 
 ## 빠른 찾기
 | Method | Path | 요청 | 응답 | HTTP 오류 |
@@ -31,7 +31,16 @@ v8.0 · 2026-12-11 · D 계약 / B·C 생성 로직 / A 화면 연결
 - Base URL: 개발 `http://localhost:8000`; `/health` 외 모든 업무 경로는 `/api/v1`. 요청/응답 `application/json`(UTF-8), GET은 body 없음, POST는 JSON 객체 body 필수. 성공 200은 응답 객체 자체이며 `data` 래퍼 없음. 인증 없음(로컬 MVP). 오류는 공통 envelope.
 - 요청 객체의 정의되지 않은 키 금지, 타입 강제 변환 금지(정수는 JSON 정수, 금액/필터는 문자열). DecimalString 정규식 `^-?(0|[1-9][0-9]*)(\.[0-9]+)?(?![\s\S])`, 최대 128자. 쉼표, 지수, NaN, Infinity 금지. 결과 수치와 null은 구분. 비율 10%는 `"10"` 또는 `"10.00"`.
 - 기업코드 8자리 숫자 문자열, 종목코드 6자리 영숫자 문자열, 공시번호 14자리 숫자 문자열. 통화 KRW/USD/CNY/JPY, FS CFS/OFS, 기간 current/previous/two_back. 결산일 추정 금지. 금액은 기본 통화 단위 ×1 가정이며 표본 검증 한계 및 비교 결산기간 미검증은 warnings에 표시. 종목코드는 대문자 영숫자만 허용한다.
-- 모델의 정확한 필드·enum·필수 여부·배열 개수는 API 계약서 기준. 검색 요청은 기본값이 적용된 전체 조건을 응답 applied로 반환한다. nullable은 명시된 필드만 허용. 모든 응답 필드는 필수이며 배열은 허용되는 경우에만 `[]`를 반환한다(고정 개수 배열은 결측 슬롯도 유지).
+- 모델의 정확한 필드·enum·필수 여부·배열 개수는 API 계약서 기준. 검색 요청은 기본값이 적용된 전체 조건을 응답 applied로 반환한다. nullable은 명시된 필드만 허용. 명시적으로 선택인 필드(`medians`, Context의 `last_period`, `last_search`)를 제외한 응답 필드는 필수이며 배열은 허용되는 경우에만 `[]`를 반환한다(고정 개수 배열은 결측 슬롯도 유지).
+
+### 통화·금액 연동
+- 통화는 KRW/USD/CNY/JPY 정확 일치만 허용(그 외 422). 최초 검색 `{}`은 KRW, 외화는 `{"currency":"USD"}` 등으로 명시한다. 통화 변경 시 기존 금액 필터 및 기업 비교 선택을 초기화하거나 명시적으로 재입력한다. 혼합 통화 비교는 409, Agent는 NEED_CLARIFICATION.
+- API 금액은 기본 통화 단위 문자열(×1), 원화 100억 원 이상은 `{"currency":"KRW","filters":[{"key":"revenue","op":"gte","value":"10000000000"}]}`. 외화도 선택 통화로 동일한 표시 배율을 적용할 수 있으나 환율 환산은 하지 않는다. 비율 필터는 기존 % 기준이며 단위 배율을 적용하지 않는다.
+- `UNIT_SCALE_UNVERIFIED`는 현재 원본의 표본 기반 단위 가정 한계를 나타낸다. 검색(빈 결과 포함), 상세, 비교, 유효 분석 및 해당 Agent 패널의 상위 응답에 반드시 포함한다. unavailable 단독·재질문·미지원은 예외. Evidence·Health는 기존 구조상 warnings가 없어 추가하지 않는다. 프론트는 근거 모달에도 공통 단위 가정 안내를 적용한다.
+- 48개 HTTP 시나리오 외의 [외화 독립 합성 예제](contracts/currency_examples.json)는 USD/CNY/JPY 검색·상세, USD 동일 통화 비교 및 각각의 근거를 포함한다. 실제 외화 회사 및 실제 검색 엔진의 결과는 아니다. [외화 검사](contracts/validate_currency.py)와 기존 [부정 검사](contracts/validate_negative.py)를 실행한다.
+
+### 공통 조회 범위
+검색·상세·비교·분석·Agent 모두 B의 동일 상장 매칭 집합을 사용한다. 제외된 기업의 직접 상세/비교/분석은 기존 COMPANY_NOT_FOUND(404), Agent는 기존 미존재/재질문 정책, 제외 근거는 EVIDENCE_NOT_FOUND(404). 검색 `excluded_missing`은 상장 후보 내 기존 결측 의미를 유지하며 상장 제외 기업을 포함하지 않는다. 마지막 정상 목록이 있으면 KRX 장애만으로 503을 반환하지 않는다. 정상 목록이 없거나 DB가 미준비면 기존 503. JSON 예제는 합성 데이터이며 실제 기업 수를 강제하지 않는다. 거래정지·실시간 상장 확인 및 KRX 갱신일 UI 필드는 제공하지 않는다. [04_DATABASE_SPEC.md](04_DATABASE_SPEC.md).
 
 ## 1. 서버 준비 상태
 
@@ -112,7 +121,7 @@ D: test_api.py, test_contract.py / A: client.test.ts
 | `fs_div` | `FsDiv` / `null` | 선택 | `null` | null이면 연결/별도 모두 탐색 |
 | `period` | `Period` | 선택 | `"current"` | 선택 기간 슬롯 |
 | `filters` | [Filter](#filter)[] | 선택 | `[]` | 최대 개수 10; AND 수치 조건 |
-| `trends` | [Trend](#trend)[] | 선택 | `[]` | 전전기·전기·당기 추세, 지표별 한 조건, 최대 2개 |
+| `trends` | [Trend](#trend)[] | 선택 | `[]` | 최대 개수 2; 중복 금지; 3기간 엄격 증가·감소; 같은 key 중복 금지 |
 | `sort` | [Sort](#sort) | 선택 | `{"key":"revenue","direction":"desc"}` | 정렬 기준 |
 | `page` | `integer` | 선택 | `1` | 최솟값 1; 최댓값 1000000; 페이지 번호 |
 | `page_size` | `integer` | 선택 | `20` | 최솟값 1; 최댓값 100; 페이지 크기 |
@@ -121,11 +130,11 @@ D: test_api.py, test_contract.py / A: client.test.ts
 
 **메인 화면 초기 조회 (v7)**
 
-`POST /api/v1/companies/search`에 JSON 객체 `{}`를 보내면 모든 기본값을 적용하여 무필터 첫 페이지를 반환한다. 요청 body 자체 생략은 계약이 아니며 Content-Type은 application/json이다. 기본 KRW 범위에서 20개까지 반환하고 `total`은 전체 통과 기업 수, `rows`는 현재 페이지, `averages`는 페이지 이전 전체 집합을 사용한다. 누락 재무값만으로 기업을 제외하지 않는다. 별도 목록 GET API는 추가하지 않는다. 실제 결과는 [초기 응답 예시](contracts/responses/search_initial_200.json)와 동일 구조이나 기업/건수는 원본 데이터에 따라 달라진다. 예시에는 합성 기업 3개만 있다.
+`POST /api/v1/companies/search`에 JSON 객체 `{}`를 보내면 모든 기본값을 적용하여 무필터 첫 페이지를 반환한다. 요청 body 자체 생략은 계약이 아니며 Content-Type은 application/json이다. 기본 KRW 범위에서 20개까지 반환하고 `total`은 전체 통과 기업 수, `rows`는 현재 페이지, `averages`와 `medians`는 페이지 이전 전체 집합을 사용한다. 누락 재무값만으로 기업을 제외하지 않는다. 별도 목록 GET API는 추가하지 않는다. 실제 결과는 [초기 응답 예시](contracts/responses/search_initial_200.json)와 동일 구조이나 기업/건수는 원본 데이터에 따라 달라진다. 예시에는 합성 기업 3개만 있다.
 
 **백엔드 처리**
 
-요청 기본값 정규화 → ScreenIndex 검색 → 필터/추세 AND → 정렬/평균/페이지 → applied 포함 반환. 상세 규칙은 데이터 명세 9절.
+요청 기본값 정규화 → ScreenIndex 검색 → 필터/추세 AND → 정렬/평균·중앙값/페이지 → applied 포함 반환. 상세 규칙은 [데이터 명세 6.1절](03_DATA_SPEC.md#61-검색-및-통계-f03-f04-f06).
 
 **② 응답 (FastAPI → React) · HTTP 200**
 
@@ -170,13 +179,17 @@ D: test_api.py, test_contract.py / A: client.test.ts
     {"key": "operating_margin", "value": "9.00", "count": 3},
     {"key": "debt_ratio", "value": "57.14", "count": 2}
   ],
+  "medians": [
+    {"key": "operating_margin", "value": "9.00", "count": 3},
+    {"key": "debt_ratio", "value": "57.14", "count": 2}
+  ],
   "warnings": ["MOCK_DATA", "UNIT_SCALE_UNVERIFIED", "TREND_ALL_PERIODS"]
 }
 ```
 
 [전체 응답 JSON 열기](contracts/responses/search_200.json)
 
-**③ 응답 전체 필드 및 화면 사용처** (모든 필드 필수)
+**③ 응답 전체 필드 및 화면 사용처** (`medians`만 선택)
 
 #### SearchResult
 | 필드 | wire 타입 | 제한 | 의미 / UI |
@@ -188,12 +201,13 @@ D: test_api.py, test_contract.py / A: client.test.ts
 | `page` | `integer` | 최솟값 1 | 응답 페이지 번호 |
 | `page_size` | `integer` | 최솟값 1, 최댓값 100 | 응답 페이지 크기 |
 | `rows` | [SearchRow](#searchrow)[] | 최대 개수 100 | 현재 페이지 기업 목록; 빈 배열 허용 |
-| `averages` | [Average](#average)[] | 최소 개수 6, 최대 개수 6 | 전체 통과 기업의 6개 비율 평균 |
+| `averages` | [Average](#average)[] | 정확히 6개 | 전체 통과 기업의 6개 비율 평균 |
+| `medians` | [Median](#median)[] | 선택, 제공 시 정확히 6개, null 금지 | 전체 통과 기업의 6개 비율 중앙값 |
 | `warnings` | `Warning[]` | 중복 금지 | 검색/혼합 FS/단위/추세 한계 안내 |
 
 **화면 예시 (합성 데이터)**
 
-검색 3건 · 평균 영업이익률 9.00% (3개) · 평균 부채비율 57.14% (2개)
+검색 3건 · 중앙값 영업이익률 9.00% (3개) · 중앙값 부채비율 57.14% (2개)
 
 | 기업명 | 매출액(KRW) | 영업이익률 | 부채비율 |
 |---|---:|---:|---:|
@@ -203,7 +217,7 @@ D: test_api.py, test_contract.py / A: client.test.ts
 
 **④ 예외 및 구현 주의**
 
-실제 rows는 기업당 values 15개와 series 2개, averages는 6개다. 평균은 현재 페이지가 아닌 전체 통과 기업의 유효값 기준이다. total=0이면 빈 결과; 페이지 초과면 total/평균은 유지하고 1페이지 이동. 결측값을 0으로 바꾸지 않는다.
+`rows`는 기업당 values 15개와 series 2개를 포함한다. 평균·중앙값은 페이지와 무관하게 전체 통과 기업의 유효 원값으로 계산하고 wire 변환 시 소수 둘째 자리까지 반올림한다. 중앙값은 홀수 표본의 가운데 값, 짝수 표본의 가운데 두 값의 평균이다. 통계별 표본 수가 0이면 value=null, count=0이다. UI는 medians가 제공되면 중앙값, 생략되면 averages를 표시한다. total=0이면 빈 결과; 페이지 초과 시 total과 두 통계는 유지하고 1페이지 이동한다. 결측을 0으로 바꾸지 않는다.
 
 `excluded_missing`은 기본 조건을 통과하고 명시적인 필터 실패 없이 결측으로 제외된 수. `TREND_ALL_PERIODS` 경고를 표시한다.
 
@@ -217,8 +231,8 @@ C: test_screening.py / D: test_api.py, test_contract.py / A: pages.test.tsx
 | 시나리오 | HTTP | 전체 JSON | 기대 화면 |
 |---|---:|---|---|
 | search_initial_200 | 200 | [JSON](contracts/responses/search_initial_200.json) | 최초 접속, 필터 없음, 첫 페이지 |
-| search_200 | 200 | [JSON](contracts/responses/search_200.json) | 기업 목록·평균·페이지 |
-| search_empty_200 | 200 | [JSON](contracts/responses/search_empty_200.json) | 전체 0건, 평균 N/A, 빈 결과 안내 |
+| search_200 | 200 | [JSON](contracts/responses/search_200.json) | 기업 목록·중앙값·페이지 |
+| search_empty_200 | 200 | [JSON](contracts/responses/search_empty_200.json) | 전체 0건, 중앙값 N/A, 빈 결과 안내 |
 | search_page_overflow_200 | 200 | [JSON](contracts/responses/search_page_overflow_200.json) | 전체 3건 유지, 현재 페이지 비어 있음, 1페이지 이동 |
 | search_422 | 422 | [JSON](contracts/responses/search_422.json) | 입력 수정 안내 |
 | search_503 | 503 | [JSON](contracts/responses/search_503.json) | 준비 실패 및 재시도 |
@@ -614,7 +628,7 @@ C: test_generator.py, test_live_llm.py / D: test_api.py, test_contract.py / A: p
 | 필드 | 타입 | 필수 | 기본값 | 제한 / 의미 |
 |---|---|---|---|---|
 | `question` | `string` | 필수 | — | 최소 길이 1; 최대 길이 1000; 공백만 입력 금지; 자연어 질문 |
-| `context` | [Context](#context) | 선택 | — | 선택 문맥; 기존 두 필드 필수, 신규 두 필드 선택 |
+| `context` | [Context](#context) | 선택 | — | 선택 문맥; corp_codes·last_intent 필수, last_period·last_search 선택 |
 
 문맥 타입: [Context](#context). context는 생략 가능하지만 null은 허용하지 않는다. 문맥에서 사용한 코드도 검증하며 불명확하면 재질문한다.
 
@@ -683,6 +697,18 @@ C: test_generator.py, test_live_llm.py / D: test_api.py, test_contract.py / A: p
 HTTP 200이어도 status 확인 필수. SEARCH+analysis는 현재 페이지 최대 5개이며 analysis.corp_codes가 실제 분석 범위다. 요청 실패/취소 시 기존 문맥 유지. 사용되지 않는 패널은 계약에 따라 null이다.
 
 NEED_CLARIFICATION / UNSUPPORTED에서는 결과 4개가 모두 null. PARTIAL은 확보된 주 결과를 유지하고 요청한 일부 분석 실패 이유를 표시한다. ANALYZE의 추가 detail/comparison은 대상 수에 맞는 하나만 허용한다. 규칙으로 완전한 검색을 수행했으면 OK 가능. 검색 결과의 context에는 단순 검색 시 빈 corp_codes, 상세/비교/분석한 기업만 포함한다. 재질문에서는 검증된 입력 문맥만 유지한다.
+
+### 후속 질문 문맥 계약
+
+- 전체 대화 기록이 아닌 채팅방별 마지막 유효 Context를 누적 갱신한다. 서버는 요청 단위로 실행하며 DB/새 API/전체 기록 전달을 추가하지 않는다.
+- `corp_codes`, `last_intent`는 기존 필수 필드 유지. `last_period`와 `last_search`는 생략 가능하며 null은 금지한다. `last_search`가 있으면 `last_period`도 필요하다. 구버전 기록에서 기간이 없으면 current를 기본으로 사용한다.
+- `ContextSearch`는 AppliedSearch의 query, currency, fs_div, filters, trends, sort를 모두 포함한다. 기간은 last_period, 페이지와 건수는 저장하지 않는다. 기존 타입·제약 재사용.
+- 새 질문의 명시값 > 후속 질문에 한해 기존 문맥 > 기존 기본값. 독립 질문은 이전 검색 조건을 자동 적용하지 않는다. 명시 기업 우선. 모호한 참조는 NEED_CLARIFICATION.
+- `그중`은 AND로 추가, `바꿔줘`는 해당 지표의 기존 조건만 교체(동일 지표 범위 전체); 나머지 유지. 동일 추세 조건은 중복 추가하지 않으며 상충하는 방향 또는 대상 불명확 시 재질문. 합쳐진 SearchRequest 전체를 다시 검증한다. 조건/기간 변경 시 page=1, 건수 생략 시 page_size=20. 기존 최대 조건 수 및 통화/FS 정책 유지.
+- LLM 해석 및 규칙 기반 처리에 동일한 문맥 계승·교체 규칙을 적용한다. 실행 전 명시 조건과 계승 대상의 누락·충돌을 검증하고, 안전하게 해석할 수 없으면 재질문한다.
+- OK/PARTIAL에서 유효 주 결과에 실제 적용한 기간을 기록. SEARCH는 search.applied에서 조건을 복사하고 기존 기업 저장 제한 유지. DETAIL/COMPARE/ANALYZE로 전환하면 last_search 생략. 기간은 검증된 실행 계획 및 결과 기준. 재질문/미지원은 검증된 이전 Context를 유지, HTTP 오류/취소/오래된 응답은 프론트가 기존 문맥 유지.
+- 마지막 지표 저장은 제외. `그럼 당기는?`처럼 지표가 필요한 조회에서 기간만 제시하면 재질문한다. 검색 문맥에서 `그 조건 그대로 전기로`는 기존 검색 조건 유지. 전체 이력 참조 및 특정 과거 대화 복귀는 제외.
+- 신규 채팅방은 기존 초기 기업 선택 정책 외 기간/검색 조건 없이 시작. 방 전환·새 채팅·삭제 시 이전 요청을 취소·무효화한다. 취소 또는 무효화된 응답은 기록·Context·활성 방을 변경하지 않는다. 프론트는 유효 응답 Context를 방별로 그대로 저장하고 다음 요청에 전달한다. 표시 조건은 search.applied 기준.
 
 **⑤ 담당 및 테스트**
 
@@ -753,9 +779,7 @@ D: test_router.py, test_agent.py, test_api.py, test_contract.py / A: pages.test.
 | 필드 | wire 타입 | 제한 | 의미 / UI |
 |---|---|---|---|
 | `key` | `revenue / operating_income` | — | 3기간 추세 대상 |
-| `direction` | `increasing / decreasing / any_decrease / no_decrease` | — | 두 구간 모두 증가 / 두 구간 모두 감소 / 한 구간 이상 감소 / 두 구간 모두 유지 또는 증가 |
-
-`any_decrease`와 `no_decrease`는 전전기→전기, 전기→당기를 비교합니다. 두 구간의 값·근거·통화 및 연속 기수를 확인할 수 있어야 합니다. 다른 조건에 명시적으로 불충족하지 않은 기업에서 한 구간이라도 판정할 수 없으면 `excluded_missing`에 포함합니다.
+| `direction` | `increasing / decreasing / any_decrease / no_decrease` | — | 엄격 증가 / 엄격 감소 / 한 구간 이상 감소 / 두 구간 모두 비감소(동일 포함); 03의 기간·유효값 조건 적용 |
 
 #### Sort
 | 필드 | wire 타입 | 제한 | 의미 / UI |
@@ -788,6 +812,13 @@ D: test_router.py, test_agent.py, test_api.py, test_contract.py / A: pages.test.
 |---|---|---|---|
 | `key` | `MetricKey` | — | 평균 대상 비율 |
 | `value` | `DecimalString / null` | — | 전체 통과 집합 유효값 평균; null이면 N/A |
+| `count` | `integer` | 최솟값 0 | 유효 표본 수; 페이지 크기와 무관 |
+
+#### Median
+| 필드 | wire 타입 | 제한 | 의미 / UI |
+|---|---|---|---|
+| `key` | `MetricKey` | — | 중앙값 대상 비율 |
+| `value` | `DecimalString / null` | — | 전체 통과 집합 유효값 중앙값; null이면 N/A |
 | `count` | `integer` | 최솟값 0 | 유효 표본 수; 페이지 크기와 무관 |
 
 #### Difference
@@ -852,7 +883,7 @@ AccountKey 순서: assets, liabilities, equity, current_assets, current_liabilit
 - CompanyRef: corp_code, stock_code, corp_name, rcept_no, fs_div, currency, bsns_year, reprt_code. Value: key, period, period_label, value, unit, status, evidence_ids, warnings. Series: corp_code, key, points(3개). 계정 단위는 기업 통화, 지표는 `%`. OK는 non-null 값 및 하나 이상 근거, 그 외 status는 null. `period_label`은 원본 라벨 또는 null. 모든 ID는 동일 스냅샷에서 조회 가능해야 한다.
 - 상태: OK(유효), MISSING_ACCOUNT(계정 없음), MISSING_AMOUNT(금액 누락), INVALID_AMOUNT(파싱 실패), AMBIGUOUS_ACCOUNT(금액 충돌), INVALID_DENOMINATOR(분모 0/음수), PERIOD_MISMATCH(기간 불일치), UNAVAILABLE_PERIOD(직전 기간 없음). 누락을 0으로 대체하지 않는다.
 - 권장 경고 코드: UNIT_SCALE_UNVERIFIED, PERIOD_BASIS_UNVERIFIED, TREND_ALL_PERIODS, PERIOD_LABEL_UNVERIFIED, EMPTY_CANDIDATE, MIXED_FS, LLM_FALLBACK, LLM_UNAVAILABLE, MOCK_DATA. 복수 경고는 중복 없이 반환. 경고 코드는 UI에서 한국어 안내로 변환한다. 알 수 없는 코드는 원문 표시.
-- API 계약서는 키/기간 슬롯 중복, 추세 키 중복, Agent 패널 조합, unavailable sections를 검사한다. series 교차 일치, evidence 참조 무결성, 비교 기준·delta, 검색 카운트, Agent 대상 일치는 추가 의미 검증이 필요하다. [의미 검증기](contracts/semantic_rules.py)와 [프론트 검증기](contracts/examples/validator.ts)를 참고하고 07_TEST_PLAN.md의 도메인·API 시험으로 검증한다.
+- API 계약서는 키/기간 슬롯 중복, 추세 키 중복, Agent 패널 조합, unavailable sections를 검사한다. series 교차 일치, evidence 참조 무결성, 비교 기준·delta, 검색 카운트·평균·중앙값 표본 정합성, Agent 대상 일치는 추가 의미 검증이 필요하다. [의미 검증기](contracts/semantic_rules.py)와 [프론트 검증기](contracts/examples/validator.ts)를 참고하고 09_TEST_PLAN.md의 도메인·API 시험으로 검증한다.
 
 ## 9. 공통 오류 명세
 ```json
@@ -872,34 +903,11 @@ request_id는 서버에서 발급하고 로그와 연결한다. details는 항�
 
 `fetch()`는 HTTP 4xx/5xx에서 자동 reject되지 않는다. res.ok 검사 후 오류 envelope를 읽는다. 200의 PARTIAL/fallback/unavailable/빈 결과는 HTTP 오류가 아니다. 200인데 JSON이 아니거나 필수 필드가 없으면 계약 오류로 처리하고 원시 응답을 화면에 노출하지 않는다. 네트워크 실패, JSON 파싱 실패, AbortError는 HTTP 업무 오류와 구분한다. 취소 및 이전 요청 응답은 현재 UI에 반영하지 않는다. 새 요청 시 loading; 같은 화면의 기존 결과를 유지한다면 이전 결과임을 명시한다. 비교 선택 변경 시 이전 결과 폐기.
 
-## 10. 검증 및 인수인계
-[03_SDS.md](03_SDS.md)의 FastAPI/React 예시와 [07_TEST_PLAN.md](07_TEST_PLAN.md)를 사용한다. API 계약서가 HTTP JSON(wire) 기준이며 문서와 타입·fixture는 같은 변경 PR에서 동기화한다. TypeScript 단언만으로 런타임 검증되지 않는다. 실제 FastAPI 자동 생성 명세와 기준 API 계약서를 대조하고 48개 시나리오를 실행한다. 정적 fixture 검증은 실제 API/React 통합 테스트를 대체하지 않는다.
+## 10. 계약 참조 파일 및 검증
+[02_SDS.md](02_SDS.md)의 시스템 설계와 [09_TEST_PLAN.md](09_TEST_PLAN.md)를 사용한다. API 계약서가 HTTP JSON(wire) 기준이며 문서와 타입·fixture는 같은 변경 PR에서 동기화한다. TypeScript 단언만으로 런타임 검증되지 않는다. 실제 FastAPI 자동 생성 명세와 기준 API 계약서를 대조하고 48개 시나리오를 실행한다. 정적 fixture 검증은 실제 API/React 통합 테스트를 대체하지 않는다.
 
-## v6 검증 요약 및 개발자 체크
-- `api_contract.json`: OpenAPI 3.1 형식의 저장소 내부 API 계약서(버전 4.2.0). FastAPI `/openapi.json`은 자동 생성 URL 그대로 유지. 7개 경로·39개 모델·48개 응답 fixture (기존 46개 및 후속 질문 2개). v8.0은 Context 선택 필드 두 개와 ContextSearch 모델을 추가한다.
-- 구조 제약: 문자열 끝 개행 금지, 추세 키별 최대 1개, 상세 계정/기간 조합 각 1개, 시리즈 기간 및 키 커버리지, 검색 평균/값/시리즈 키, Agent 상태별 패널, unavailable의 빈 sections.
-- 의미 제약: [semantic_rules.py](contracts/semantic_rules.py), [validator.ts](contracts/examples/validator.ts). 원본 근거 존재/공식/반올림 전 수치는 서버에서 검증. 프론트는 구조 및 응답 내부 의미를 확인하되 서버 수치를 재계산하지 않는다. 단위 정책은 DATA SPEC 11절에 따른다. 기본 통화 단위 ×1을 적용하되 전수 미검증 경고는 필수이며 모든 검색 차트 기간의 금액 통화는 해당 기업 통화와 일치해야 한다.
+- `api_contract.json`: OpenAPI 3.1 형식의 저장소 내부 API 계약서(버전 4.3.0). FastAPI `/openapi.json`은 자동 생성 URL 그대로 유지. 7개 경로·40개 모델·48개 응답 fixture (기존 46개 및 후속 질문 2개). Context 선택 필드와 중앙값 선택 필드의 하위 호환성을 유지한다.
+- 구조 제약: 문자열 끝 개행 금지, 추세 키별 최대 1개, 상세 계정/기간 조합 각 1개, 시리즈 기간 및 키 커버리지, 검색 평균·중앙값/값/시리즈 키, Agent 상태별 패널, unavailable의 빈 sections.
+- 의미 제약: [semantic_rules.py](contracts/semantic_rules.py), [validator.ts](contracts/examples/validator.ts). 원본 근거 존재/공식/반올림 전 수치는 서버에서 검증. 프론트는 구조 및 응답 내부 의미를 확인하되 서버 수치를 재계산하지 않는다. 단위 정책은 DATA SPEC 5.1절에 따른다. 기본 통화 단위 ×1을 적용하되 전수 미검증 경고는 필수이며 모든 검색 차트 기간의 금액 통화는 해당 기업 통화와 일치해야 한다.
 - 구조 검증 후 Pydantic model_validator/field_validator를 적용한다. JSON Schema lookahead는 Python `re.fullmatch`로 구현 후 자동 생성 명세에 동등한 제약을 표시한다. OpenAPI 표현 차이와 Pydantic custom validator의 차이는 유효·비유효 fixture 실행 결과로 비교한다. 
-- [역검증 스크립트](contracts/validate_negative.py)의 32개 사례를 `test_api.py`와 `client.test.ts`에도 반영한다. 요청의 대상 코드/순서/기간과 응답 일치도 검증한다. 응답 위반은 500 및 request_id, 프론트에서는 ContractError로 처리한다.
-
-## v7.2 통화·금액 연동 규칙
-
-- 통화는 KRW/USD/CNY/JPY 정확 일치만 허용(그 외 422). 최초 검색 `{}`은 KRW, 외화는 `{"currency":"USD"}` 등으로 명시한다. 통화 변경 시 기존 금액 필터 및 기업 비교 선택을 초기화하거나 명시적으로 재입력한다. 혼합 통화 비교는 409, Agent는 NEED_CLARIFICATION.
-- API 금액은 기본 통화 단위 문자열(×1), 원화 100억 원 이상은 `{"currency":"KRW","filters":[{"key":"revenue","op":"gte","value":"10000000000"}]}`. 외화도 선택 통화로 동일한 표시 배율을 적용할 수 있으나 환율 환산은 하지 않는다. 비율 필터는 기존 % 기준이며 단위 배율을 적용하지 않는다.
-- `UNIT_SCALE_UNVERIFIED`는 현재 원본의 표본 기반 단위 가정 한계를 나타낸다. 검색(빈 결과 포함), 상세, 비교, 유효 분석 및 해당 Agent 패널의 상위 응답에 반드시 포함한다. unavailable 단독·재질문·미지원은 예외. Evidence·Health는 기존 구조상 warnings가 없어 추가하지 않는다. 프론트는 근거 모달에도 공통 단위 가정 안내를 적용한다.
-- 기존 48개 HTTP 시나리오 외의 [외화 독립 합성 예제](contracts/currency_examples.json)는 USD/CNY/JPY 검색·상세, USD 동일 통화 비교 및 각각의 근거를 포함한다. 실제 외화 회사 및 실제 검색 엔진의 결과는 아니다. [외화 검사](contracts/validate_currency.py)와 기존 [부정 검사](contracts/validate_negative.py)를 실행한다.
-
-
-## v7.4 조회 범위 및 호환성
-검색·상세·비교·분석·Agent 모두 B의 동일 상장 매칭 집합을 사용한다. 제외된 기업의 직접 상세/비교/분석은 기존 COMPANY_NOT_FOUND(404), Agent는 기존 미존재/재질문 정책, 제외 근거는 EVIDENCE_NOT_FOUND(404). 검색 `excluded_missing`은 상장 후보 내 기존 결측 의미를 유지하며 상장 제외 기업(초기 seed 기준 189개)을 포함하지 않는다. 마지막 정상 목록이 있으면 KRX 장애만으로 503을 반환하지 않는다. 정상 목록이 없거나 DB가 미준비면 기존 503. JSON 예제는 합성 데이터이며 2,602를 강제하지 않는다. 거래정지·실시간 상장 확인 및 KRX 갱신일 UI 필드는 제공하지 않는다. [09_DATABASE_SPEC.md](09_DATABASE_SPEC.md).
-
-## v8.0 후속 질문 공통 계약
-
-- 전체 대화 기록이 아닌 채팅방별 마지막 유효 Context를 누적 갱신한다. 서버는 요청 단위로 실행하며 DB/새 API/전체 기록 전달을 추가하지 않는다.
-- `corp_codes`, `last_intent`는 기존 필수 필드 유지. `last_period`와 `last_search`는 생략 가능하며 null은 금지한다. `last_search`가 있으면 `last_period`도 필요하다. 구버전 기록에서 기간이 없으면 current를 기본으로 사용한다.
-- `ContextSearch`는 AppliedSearch의 query, currency, fs_div, filters, trends, sort를 모두 포함한다. 기간은 last_period, 페이지와 건수는 저장하지 않는다. 기존 타입·제약 재사용.
-- 새 질문의 명시값 > 후속 질문에 한해 기존 문맥 > 기존 기본값. 독립 질문은 이전 검색 조건을 자동 적용하지 않는다. 명시 기업 우선. 모호한 참조는 NEED_CLARIFICATION.
-- `그중`은 AND로 추가, `바꿔줘`는 해당 지표의 기존 조건만 교체(동일 지표 범위 전체); 나머지 유지. 추세 중복·모순 또는 대상 불명확 시 재질문. 합쳐진 SearchRequest 전체를 다시 검증한다. 조건/기간 변경 시 page=1, 건수 생략 시 page_size=20. 기존 최대 조건 수 및 통화/FS 정책 유지.
-- OK/PARTIAL에서 유효 주 결과에 실제 적용한 기간을 기록. SEARCH는 search.applied에서 조건을 복사하고 기존 기업 저장 제한 유지. DETAIL/COMPARE/ANALYZE로 전환하면 last_search 생략. 기간은 검증된 실행 계획 및 결과 기준. 재질문/미지원은 검증된 이전 Context를 유지, HTTP 오류/취소/오래된 응답은 프론트가 기존 문맥 유지.
-- 마지막 지표 저장은 제외. `그럼 당기는?`처럼 지표가 필요한 조회에서 기간만 제시하면 재질문한다. 검색 문맥에서 `그 조건 그대로 전기로`는 기존 검색 조건 유지. 전체 이력 참조 및 특정 과거 대화 복귀는 제외.
-- 신규 채팅방은 기존 초기 기업 선택 정책 외 기간/검색 조건 없이 시작. 다른 방의 응답으로 현재 방 Context를 덮어쓰지 않는다. 프론트는 유효 응답 Context를 방별로 그대로 저장하고 다음 요청에 전달한다. 표시 조건은 search.applied 기준.
+- [역검증 스크립트](contracts/validate_negative.py)의 43개 사례를 `test_api.py`와 `client.test.ts`에도 반영한다. 요청의 대상 코드/순서/기간과 응답 일치도 검증한다. 응답 위반은 500 및 request_id, 프론트에서는 ContractError로 처리한다.

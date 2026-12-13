@@ -34,6 +34,7 @@ def search(r):
     check(0<=r['total']<=r['universe_count'] and len(r['rows'])==max(0,min(r['page_size'],r['total']-(r['page']-1)*r['page_size'])),'search pagination')
     check(len({x['company']['corp_code'] for x in r['rows']})==len(r['rows']),'search unique companies')
     for avg in r['averages']:check(0<=avg['count']<=r['total'] and ((avg['value'] is None)==(avg['count']==0)),'average validity')
+    for med in r.get('medians', []):check(0<=med['count']<=r['total'] and ((med['value'] is None)==(med['count']==0)),'median validity')
     for row in r['rows']:
         check({(v['key'],v['period']) for v in row['values']}=={(k,r['applied']['period']) for k in schemas['Key']['enum']},'search key/period coverage')
 
@@ -41,7 +42,7 @@ def recursive(r):
     if isinstance(r,dict):
         if 'evidence_ids' in r:check(all(e in mock['evidence_by_id'] for e in r['evidence_ids']),'evidence references')
         if set(schemas['Value']['required'])==set(r):check((r['status']=='OK')==(r['value'] is not None) and (r['status']!='OK' or bool(r['evidence_ids'])),'value null/status')
-        if set(schemas['SearchResult']['required'])==set(r):search(r)
+        if set(schemas['SearchResult']['required']) <= set(r):search(r)
         if set(schemas['AgentResponse']['required'])==set(r):agent(r)
         if set(schemas['AnalysisResult']['required'])==set(r) and r['mode']=='unavailable':check(r['sections']==[],'unavailable sections')
         for v in r.values():recursive(v)

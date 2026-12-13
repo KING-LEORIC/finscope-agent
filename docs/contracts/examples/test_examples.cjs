@@ -17,6 +17,8 @@ const {formatCurrencyAmount,toBaseAmount}=require(path.join(out,'examples/curren
   const model=contract.paths[s.path_template][s.method.toLowerCase()].responses['200'].content['application/json'].schema.$ref.split('/').pop();
   check(validateSemantics(model,m[s.mock_key]),s.id);n++;
  }
+ const legacy=structuredClone(m.search_response);delete legacy.medians;check(validateSemantics('SearchResult',legacy),'legacy search');n++;
+ for(const change of [x=>x.medians=null,x=>x.medians.pop(),x=>x.medians[1]=x.medians[0],x=>x.medians[0].count=x.total+1,x=>x.medians[0].value=null]){const x=structuredClone(m.search_response);change(x);check(!validateSemantics('SearchResult',x),'median mutation');n++;}
  const mutations=[['SearchResult','search_response',x=>x.page=2],['DetailResult','detail_response',x=>x.series[0].corp_code='99999999'],['DetailResult','detail_response',x=>x.accounts[1]=x.accounts[0]],['CompareResult','compare_response',x=>x.differences[0].target_corp_code='99999999'],['AgentResponse','agent_analyze_response',x=>x.analysis.corp_codes=['99999999']],['AgentResponse','agent_response',x=>x.search=null],['AnalysisResult','analysis_unavailable_response',x=>x.sections=m.analysis_response.sections],['SearchRequest','search_request',x=>x.trends=[{key:'revenue',direction:'increasing'},{key:'revenue',direction:'decreasing'}]]];
  for(const [model,key,mutate] of mutations){const x=structuredClone(m[key]);mutate(x);check(!validateSemantics(model,x),model);n++;}
  // v7.2 currency positives and negatives: independent from fixed 46 HTTP cases.

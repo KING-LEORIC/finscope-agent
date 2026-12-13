@@ -190,3 +190,16 @@ for label, change in [
     ctx=deepcopy(base); change(ctx); check(label, 'Context', ctx)
 assert schema('Context').is_valid({'corp_codes': [], 'last_intent': None})
 print('PASS: 6 v8 Context negative mutations and legacy context compatibility')
+
+# v8.1 median compatibility and mutations.
+legacy = deepcopy(m['search_response']); legacy.pop('medians')
+assert schema('SearchResult').is_valid(legacy); check_semantics('SearchResult', legacy)
+for label, change, layer in [
+    ('null median list', lambda x: x.update(medians=None), 'schema'),
+    ('short median list', lambda x: x['medians'].pop(), 'schema'),
+    ('duplicate median key', lambda x: x['medians'].__setitem__(1, x['medians'][0]), 'schema'),
+    ('invalid median count', lambda x: x['medians'][0].update(count=x['total']+1), 'semantic'),
+    ('null median with samples', lambda x: x['medians'][0].update(value=None), 'semantic'),
+]:
+    mutate('SearchResult', 'search_response', change, label, layer)
+print('PASS: 5 median negative mutations and legacy search compatibility')
