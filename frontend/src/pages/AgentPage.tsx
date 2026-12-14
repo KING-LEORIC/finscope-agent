@@ -66,6 +66,70 @@ const STARTER_PROMPTS = [
 ];
 
 /**
+ * AI 답변 본문과 검색 표·상세 지표·비교표·분석 섹션을 현재 선택된 표시 단위로 직렬화
+ */
+function formatAnswerForClipboard(res: AgentResponse, scale: DisplayScale): string {
+  const parts: string[] = [res.message];
+  const panels = agentPanels(res);
+
+  if (panels.includes('search') && res.search) {
+    const p = res.search.applied.period;
+    parts.push(
+      '',
+      `[검색 결과 · ${formatPeriodLabel(p)} · 전체 ${res.search.total}건 중 ${res.search.rows.length}건]`,
+      '| 기업명 | 종목코드 | 기준 | 매출액 | 영업이익 | 영업이익률 | 부채비율 | ROE |',
+      '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |',
+      ...res.search.rows.map((row) => {
+        const rev = formatValue(findValue(row.values, 'revenue', p), scale);
+        const op = formatValue(findValue(row.values, 'operating_income', p), scale);
+        const opm = formatValue(findValue(row.values, 'operating_margin', p), scale);
+        const debt = formatValue(findValue(row.values, 'debt_ratio', p), scale);
+        const roe = formatValue(findValue(row.values, 'roe', p), scale);
+        return `| ${row.company.corp_name} | ${row.company.stock_code} | ${row.company.fs_div}/${row.company.currency} | ${rev} | ${op} | ${opm} | ${debt} | ${roe} |`;
+      })
+    );
+  }
+
+  if (panels.includes('detail') && res.detail) {
+    const all = [...res.detail.accounts, ...res.detail.metrics];
+    parts.push(
+      '',
+      `[${res.detail.company.corp_name} (${res.detail.company.stock_code}) · ${res.detail.company.fs_div}/${res.detail.company.currency}]`,
+      ...DETAIL_KEYS.map((dk) => `- ${dk.label}: ${formatValue(findValue(all, dk.key, 'current'), scale)}`)
+    );
+  }
+
+  if (panels.includes('comparison') && res.comparison) {
+    const p = res.comparison.period;
+    parts.push(
+      '',
+      `[기업 비교 · ${formatPeriodLabel(p)}]`,
+      '| 기업 | 매출액 | 영업이익률 | 부채비율 | ROE |',
+      '| --- | ---: | ---: | ---: | ---: |',
+      ...res.comparison.companies.map((d) => {
+        const vals = [...d.accounts, ...d.metrics];
+        const rev = formatValue(findValue(vals, 'revenue', p), scale);
+        const opm = formatValue(findValue(vals, 'operating_margin', p), scale);
+        const debt = formatValue(findValue(vals, 'debt_ratio', p), scale);
+        const roe = formatValue(findValue(vals, 'roe', p), scale);
+        return `| ${d.company.corp_name} | ${rev} | ${opm} | ${debt} | ${roe} |`;
+      })
+    );
+  }
+
+  if (panels.includes('analysis') && res.analysis) {
+    if (res.analysis.summary) {
+      parts.push('', '[분석 요약]', res.analysis.summary);
+    }
+    for (const sec of res.analysis.sections) {
+      parts.push('', `### ${sec.title}`, sec.text);
+    }
+  }
+
+  return parts.join('\n');
+}
+
+/**
  * 좁은 대화 컬럼과 가변 확장 데이터 패널, 통합 하단 컴포저를 렌더링
  */
 export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
@@ -234,15 +298,11 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   };
 
   /**
-   * AI 답변 본문(메시지 및 분석 요약 포함)을 클립보드에 복사
+   * AI 답변 본문과 표·지표·분석 섹션을 현재 표시 단위에 맞춰 클립보드에 복사
    */
   const handleCopyAnswer = async (entryId: number, res: AgentResponse) => {
-    const parts = [res.message];
-    if (res.analysis?.summary) {
-      parts.push('', res.analysis.summary);
-    }
     try {
-      await navigator.clipboard?.writeText(parts.join('\n'));
+      await navigator.clipboard?.writeText(formatAnswerForClipboard(res, displayScale));
       setCopiedId(entryId);
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === entryId ? null : prev));
