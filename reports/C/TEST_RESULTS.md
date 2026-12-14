@@ -19,7 +19,7 @@
 | T07 | F07 | 질의 해석 수정 후 750건 회귀 및 최종 100건 | `35ff3bf` 기반 작업 트리 | 신규 99→139/150 · 기존 488/500 및 100/100 · 최종 90/100 | 최종 10건 미충족 | C · [재검증·최종 결과](testing/agent-quality-final-results.md) |
 | T02 / T03 | F02 / F03 | v8.1 Day 6 검색 집계·추세 | `dev` / `2c91fb5` | 44건 통과 · 실제 SQLite 기본 2,578개 및 영업이익률 0% 이상 1,602개 집계 대조 일치 | PASS | C · [Day 6 보고서](testing/v8.1-day6-regression.md) |
 | T05 / T06 | F05 / F06 | v8.1 Day 6 재무지표·비교·분석 근거 회귀 | `dev` / `2c91fb5` | 109건 통과 · 실제 LLM 시험 재실행 5건 통과 | PASS | C · [Day 6 보고서](testing/v8.1-day6-regression.md) |
-| T12 | 연속 질문 | v8.1 Day 6 Agent 후속 질문 인수 시험 | `dev` / `2c91fb5` | 이번 C 회귀 검증에서 미실행 | 미실행 | C·D · [검증 범위](testing/v8.1-day6-regression.md#인수-시험-범위) |
+| T12 | 연속 질문 | v8.1 Day 6 Agent 후속 질문 인수 시험 | `dev` / `8ca33ca` | 실제 SQLite 규칙·LLM 각각 6/6 통과 · 기존 필터 누락 계획 주입 시 잘못된 정상 응답 재현 | 정상 시나리오 통과 · 누락 방어 미충족 | C·D · [T12 검증과 재현](testing/v8.1-t12-sqlite.md) |
 
 ### 500건 최초 시험의 주요 관측
 
