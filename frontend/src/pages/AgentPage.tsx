@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 // Agent 질의 API 호출 및 허용 패널 분기 헬퍼 참조 목적
-import { agentPanels, apiClient, findValue } from '../api/client';
+import { agentPanels, apiClient, chartPoints, findValue } from '../api/client';
 // 요청 취소·stale 방어 훅 사용 목적
 import { useApi } from '../hooks/useApi';
 // 공통 결과 패널 컴포넌트 참조 목적
@@ -25,7 +25,7 @@ import {
   subscribeChatHistory,
 } from '../utils/chatHistory';
 // 계약 타입 참조 목적
-import type { AgentRequest, AgentResponse, Context, Key } from '../api/types';
+import type { AgentRequest, AgentResponse, Context, Key, Period, SearchRow } from '../api/types';
 
 /**
  * 최신 스타일의 대화 중심 레이아웃(좁은 대화 컬럼 + 넓은 데이터 패널 가변 확장)을 제공하는 AI Agent 페이지
@@ -66,6 +66,30 @@ const STARTER_PROMPTS = [
 ];
 
 /**
+ * 3기간 매출 시계열을 텍스트 추세 표기(상승 ↗ / 하락 ↘ / 보합 → / N/A)로 변환
+ */
+function formatRevenueTrend(row: SearchRow): string {
+  const revSeries = row.series.find((s) => s.key === 'revenue');
+  if (!revSeries) return '-';
+  const valid = chartPoints(revSeries)
+    .map((pt) => pt.y)
+    .filter((v): v is number => v !== null);
+  if (valid.length < 2) return 'N/A';
+  const first = valid[0];
+  const last = valid[valid.length - 1];
+  if (last > first) return '상승 ↗';
+  if (last < first) return '하락 ↘';
+  return '보합 →';
+}
+
+/**
+ * 상세(detail) 응답 카드·복사에 사용할 기준 기간을 결정(분석 기간 > 문맥 직전 기간 > 당기)
+ */
+function resolveDetailPeriod(res: AgentResponse): Period {
+  return res.analysis?.period ?? res.context.last_period ?? 'current';
+}
+
+/**
  * AI 답변 본문과 검색 표·상세 지표·비교표·분석 섹션을 현재 선택된 표시 단위로 직렬화
  */
 function formatAnswerForClipboard(res: AgentResponse, scale: DisplayScale): string {
@@ -77,25 +101,27 @@ function formatAnswerForClipboard(res: AgentResponse, scale: DisplayScale): stri
     parts.push(
       '',
       `[검색 결과 · ${formatPeriodLabel(p)} · 전체 ${res.search.total}건 중 ${res.search.rows.length}건]`,
-      '| 기업명 | 종목코드 | 기준 | 매출액 | 영업이익 | 영업이익률 | 부채비율 | ROE |',
-      '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |',
+      '| 기업명 | 종목코드 | 기준 | 매출액 | 영업이익 | 영업이익률 | 부채비율 | ROE | 매출 추이 |',
+      '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | :---: |',
       ...res.search.rows.map((row) => {
         const rev = formatValue(findValue(row.values, 'revenue', p), scale);
         const op = formatValue(findValue(row.values, 'operating_income', p), scale);
         const opm = formatValue(findValue(row.values, 'operating_margin', p), scale);
         const debt = formatValue(findValue(row.values, 'debt_ratio', p), scale);
         const roe = formatValue(findValue(row.values, 'roe', p), scale);
-        return `| ${row.company.corp_name} | ${row.company.stock_code} | ${row.company.fs_div}/${row.company.currency} | ${rev} | ${op} | ${opm} | ${debt} | ${roe} |`;
+        const trend = formatRevenueTrend(row);
+        return `| ${row.company.corp_name} | ${row.company.stock_code} | ${row.company.fs_div}/${row.company.currency} | ${rev} | ${op} | ${opm} | ${debt} | ${roe} | ${trend} |`;
       })
     );
   }
 
   if (panels.includes('detail') && res.detail) {
     const all = [...res.detail.accounts, ...res.detail.metrics];
+    const p = resolveDetailPeriod(res);
     parts.push(
       '',
-      `[${res.detail.company.corp_name} (${res.detail.company.stock_code}) · ${res.detail.company.fs_div}/${res.detail.company.currency}]`,
-      ...DETAIL_KEYS.map((dk) => `- ${dk.label}: ${formatValue(findValue(all, dk.key, 'current'), scale)}`)
+      `[${res.detail.company.corp_name} (${res.detail.company.stock_code}) · ${res.detail.company.fs_div}/${res.detail.company.currency} · ${formatPeriodLabel(p)}]`,
+      ...DETAIL_KEYS.map((dk) => `- ${dk.label}: ${formatValue(findValue(all, dk.key, p), scale)}`)
     );
   }
 
@@ -539,25 +565,28 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
                         </div>
                       )}
 
-                      {panels.includes('detail') && res.detail && (
-                        <div className="fs-card space-y-3 p-4">
-                          <p className="text-sm font-semibold">
-                            {res.detail.company.corp_name} ({res.detail.company.stock_code}) · {res.detail.company.fs_div}/
-                            {res.detail.company.currency}
-                          </p>
-                          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-                            {DETAIL_KEYS.map((dk) => (
-                              <MetricCard
-                                key={dk.key}
-                                label={dk.label}
-                                scale={displayScale}
-                                item={findValue([...res.detail!.accounts, ...res.detail!.metrics], dk.key, 'current')}
-                                onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
-                              />
-                            ))}
+                      {panels.includes('detail') && res.detail && (() => {
+                        const detailPeriod = resolveDetailPeriod(res);
+                        return (
+                          <div className="fs-card space-y-3 p-4">
+                            <p className="text-sm font-semibold">
+                              {res.detail.company.corp_name} ({res.detail.company.stock_code}) · {res.detail.company.fs_div}/
+                              {res.detail.company.currency} · {formatPeriodLabel(detailPeriod)}
+                            </p>
+                            <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+                              {DETAIL_KEYS.map((dk) => (
+                                <MetricCard
+                                  key={dk.key}
+                                  label={dk.label}
+                                  scale={displayScale}
+                                  item={findValue([...res.detail!.accounts, ...res.detail!.metrics], dk.key, detailPeriod)}
+                                  onInspectEvidence={(title, ids) => setEvidenceTarget({ title, ids })}
+                                />
+                              ))}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
 
                       {panels.includes('comparison') && res.comparison && (
                         <div className="fs-card overflow-x-auto p-2">
@@ -702,7 +731,7 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
                 style={{ color: 'var(--fs-text-main)' }}
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
-                <span className="fs-muted text-[11px]">Enter 전송 · Shift+Enter 줄바꿈</span>
+                <span className="fs-muted text-[11px]">Enter 전송 · Shift+Enter 줄바꿈 · {question.length}/1,000자</span>
                 <button
                   type="submit"
                   aria-label="질문하기"
