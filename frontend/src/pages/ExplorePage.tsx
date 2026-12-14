@@ -177,10 +177,15 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const isRefreshing = state.kind === 'loading' && lastData !== null;
   const viewKind: RequestViewKind = displayData ? pageState(displayData) : state.kind;
   const totalPages = displayData ? Math.max(1, Math.ceil(displayData.total / displayData.page_size)) : 1;
-  // 백엔드가 medians를 제공하면 극단값 왜곡을 피하기 위해 중간값을 우선 표시하고, 미제공 시 기존 averages로 폴백
+  // 백엔드가 medians를 제공하면 극단값 왜곡을 피하기 위해 중앙값을 주 수치로, 기존 averages를 보조 수치로 함께 표시
   const hasMedians = Boolean(displayData?.medians?.length);
   const summaryStats = displayData ? (hasMedians ? displayData.medians! : displayData.averages) : [];
-  const summarySuffix = hasMedians ? '중간값' : '평균';
+  const summarySuffix = hasMedians ? '중앙값' : '평균';
+  const avgByKey = new Map((displayData?.averages ?? []).map((a) => [a.key, a.value]));
+  const formatAvgSubtext = (key: MetricKey) => {
+    const val = avgByKey.get(key) ?? null;
+    return val !== null ? `${val}%` : 'N/A';
+  };
 
   const scaleToggle = (
     <div
@@ -460,7 +465,9 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                           <p className="fs-num mt-2 font-mono text-3xl font-extrabold">
                             {stat.value !== null ? `${stat.value}%` : 'N/A'}
                           </p>
-                          <p className="fs-muted mt-2 text-[11px]">유효 표본 {stat.count}건</p>
+                          <p className="fs-muted mt-2 text-[11px]">
+                            유효 표본 {stat.count}건{hasMedians ? ` · 평균 ${formatAvgSubtext(stat.key)}` : ''}
+                          </p>
                         </div>
                       ))}
                     </div>
@@ -472,7 +479,9 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                             <p className="fs-muted text-xs">
                               {METRIC_LABELS[stat.key]} {summarySuffix}
                             </p>
-                            <p className="fs-muted text-[11px]">유효 표본 {stat.count}건</p>
+                            <p className="fs-muted text-[11px]">
+                              유효 표본 {stat.count}건{hasMedians ? ` · 평균 ${formatAvgSubtext(stat.key)}` : ''}
+                            </p>
                           </div>
                           <p className="fs-num font-mono text-lg font-bold">
                             {stat.value !== null ? `${stat.value}%` : 'N/A'}
@@ -502,6 +511,9 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                             {stat.value !== null ? `${stat.value}%` : 'N/A'}
                           </p>
                           <p className="fs-muted text-[11px]">유효 표본 {stat.count}건</p>
+                          {hasMedians && (
+                            <p className="fs-muted text-[11px]">평균 {formatAvgSubtext(stat.key)}</p>
+                          )}
                         </div>
                       ))}
                     </div>
