@@ -312,8 +312,16 @@ def test_search_result_medians_serialization_omission_and_negative_mutations() -
     assert schemas.to_wire_median(Median("operating_margin", Decimal("-0.001"), 1)).value == "0.00"
     assert schemas.to_wire_median(Median("roe", None, 0)).value is None
 
-    # 기존 48개 fixture처럼 medians가 생략된 응답은 유효하며, 직렬화 시 키 자체를 생략한다.
+    # v8.1 mock_examples["search_response"]는 medians를 포함하며 계약·직렬화를 통과한다.
+    v81_search = deepcopy(MOCK_EXAMPLES["search_response"])
+    assert "medians" in v81_search
+    _validate_schema("SearchResult", v81_search)
+    wire_v81 = schemas.SearchResult.model_validate(v81_search)
+    assert [m["key"] for m in wire_v81.model_dump(mode="json")["medians"]] == list(METRIC_KEYS)
+
+    # 구버전(medians 생략) 응답도 하위 호환으로 유효하며, 직렬화 시 키 자체를 생략한다.
     legacy_search = deepcopy(MOCK_EXAMPLES["search_response"])
+    legacy_search.pop("medians", None)
     assert "medians" not in legacy_search
     _validate_schema("SearchResult", legacy_search)
     wire_legacy = schemas.SearchResult.model_validate(legacy_search)
