@@ -1,6 +1,6 @@
 # DEVELOPMENT PLAN | 담당자별 파일 구현 순서
 
-v8.1 · 2026-12-14 · 4인 / 기존 5일 + 추가 1단계(Day 6) · 저장소 루트 기준
+v8.2 · 2026-12-15 · 4인 / 기존 5일 + 추가 1단계(Day 6) · 저장소 루트 기준
 
 전체 위치는 [폴더 구조](00_DIRECTORY_STRUCTURE.md), 시험 기준은 [TEST PLAN](09_TEST_PLAN.md)을 따른다. 아래 번호는 개인별 최초 착수 순서이며 Day1~5는 기존 개발 일정이다. 테스트는 구현과 함께 작성하고, 계약 합의 후 fake/mock으로 병렬 개발한다. 동일 파일의 재등장은 단계별 구현을 의미한다.
 
@@ -108,6 +108,11 @@ Reviewer: D (API) / C (수치 UI)
 | 58 | `frontend/src/utils/chatHistory.ts`, `pages/AgentPage.tsx` | 방별 Context 저장·복원, 구버전 호환, 방 전환·삭제·새 채팅 시 요청 취소·무효화 및 추이·기간 표시·오류 재시도 확인 | D-45 |
 | 59 | `frontend/src/pages/ComparePage.tsx`, `components/CompanySelector.tsx` | 비교 기준 불일치 및 후보 검색 경합 확인; 07 요구사항과 차이 해소 | D-45 |
 | 60 | `frontend/src/tests/client.test.ts`, `ExplorePage.test.tsx`, `pages.test.tsx`, `frontend/e2e/platform.spec.ts` | 09 A Day 6 시험 보강·실행 및 결과 취합 | 56~59 |
+| 61 | `frontend/src/utils/exportHelpers.ts` | 텍스트·PNG 복사, CSV 직렬화, MD/CSV/PNG 다운로드 | formatters, 07 F20 |
+| 62 | `frontend/src/components/EvidenceModal.tsx`, `TrendChart.tsx` | 원문 근거 복사·다운로드, 차트 PNG 복사·저장 | 61 |
+| 63 | `frontend/src/pages/ExplorePage.tsx`, `DetailPage.tsx`, `ComparePage.tsx` | 현재 페이지 검색 결과, 3기간 재무표·비교 결과의 복사·다운로드 | 61~62 |
+| 64 | `frontend/src/pages/AgentPage.tsx` | 답변 복사·MD 다운로드, 검색·비교 표가 있는 경우 CSV 제공 | 58, 07 F20 |
+| 65 | `frontend/src/tests/ExplorePage.test.tsx`, `pages.test.tsx`, `frontend/e2e/platform.spec.ts` | 09 T13 시험 보강·실행 및 결과 취합 | 61~64 |
 
 
 ## B · Data Engineer
@@ -288,8 +293,8 @@ Reviewer: A (HTTP) / C (Agent)
 - 각 담당 일자의 완료 기준은 해당 시험 및 인수인계 게이트 통과이다.
 - 단일 소유자 원칙. 공통 schemas/API 계약은 D만 수정, A/B/C 합의 후 동일 PR에서 타입·fixture 갱신. 다른 역할 1명 이상 리뷰.
 - CSV, SQLite(.db/-wal/-shm), 실제 키는 Git 제외. lockfile은 커밋. Day1 Python/Node/SDK·Ajv 버전 고정. 복사 fixture는 docs 원본과 동기화하고 자동 생성물은 직접 편집하지 않는다.
-- Day3 게이트 미달이면 선택 기능(스파크라인, CSV export, 선택 상세 팝업)과 CSS 디테일을 먼저 중단. 필수 근거 조회는 유지. 실데이터 또는 LLM 미확보는 SKIP, 완료로 표시하지 않는다.
-- A는 공통 Table/Chart/AnalysisPanel을 재사용하고, B/C/D는 fake repo/finance로 계약 선행 테스트. Day4 이후 기존 범위 변경은 오류 수정만 허용. Day 6 확장 범위는 공동 합의 후 검증한다.
+- Day3 게이트 미달이면 선택 기능(스파크라인, 선택 상세 팝업)과 CSS 디테일을 먼저 중단. 필수 근거 조회는 유지. 실데이터 또는 LLM 미확보는 SKIP, 완료로 표시하지 않는다.
+- A는 공통 Table/Chart/AnalysisPanel을 재사용하고, B/C/D는 fake repo/finance로 계약 선행 테스트. Day4 이후 기존 범위 변경은 오류 수정만 허용. Day 6 확장 범위는 공동 합의 후 검증한다. v8.2의 복사·다운로드(F20)는 A의 추가 개발·검증 범위이며 B/C/D 신규 구현 배정이나 API 계약 변경은 없다.
 
 
 Day 6 완료는 09의 필수 시험 결과와 미해결 항목을 A가 취합한 뒤 판단한다. 파일 존재나 참조 시험 통과만으로 실제 서비스 완료 처리하지 않는다.

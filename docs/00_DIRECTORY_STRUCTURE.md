@@ -1,6 +1,6 @@
 # FinSight AI | 프로젝트 디렉토리 구조 및 파일별 담당표
 
-v8.1 · React + FastAPI · 4인 / 기본 5일 + Day 6
+v8.2 · React + FastAPI · 4인 / 기본 5일 + Day 6
 
 저장소 기준 파일 위치와 단일 소유자를 정의한다. **제공**은 설계 패키지 포함 파일, **구현**은 팀 저장소에서 관리하는 개발 파일(구현 완료 여부와 무관), **원본/생성물**은 별도 복사 또는 자동 생성 대상이다. 앱·시험·프론트엔드 및 루트 설정·CLI·데이터 파일은 아래 경로와 소유권을 따른다. `*`는 파일 묶음이다.
 
@@ -130,6 +130,8 @@ finsight/
 │   │   │   └── validator.ts  # [A · 제공] 구조 검증 어댑터·의미 규칙
 │   │   └── responses/
 │   │       └── *.json  # [D · 제공] 전체 HTTP 응답 본문 48개
+│   ├── images/
+│   │   └── *.png  # [A · 구현] README용 실제 서비스 화면 4개
 │   └── references/
 │       └── *.webp  # [A · 제공] 제공 UI 이미지 4개
 ├── reports/
@@ -162,20 +164,20 @@ finsight/
         ├── components/
         │   ├── AnalysisPanel.tsx  # [A · 구현] 분석 모드/한계/근거
         │   ├── CompanySelector.tsx  # [A · 구현] 기업 선택
-        │   ├── EvidenceModal.tsx  # [A · 구현] 필수 근거 조회
+        │   ├── EvidenceModal.tsx  # [A · 구현] 필수 근거 조회·복사·다운로드(MD/CSV)
         │   ├── FilterPanel.tsx  # [A · 구현] 수치 조건 및 기간
         │   ├── FinanceTable.tsx  # [A · 구현] 정밀 문자열·N/A·근거
         │   ├── Layout.tsx  # [A · 구현] 상단 내비게이션·공통 레이아웃
         │   ├── MetricCard.tsx  # [A · 구현] 수치 카드·근거
         │   ├── RequestState.tsx  # [A · 구현] 상태 공통 UI
-        │   └── TrendChart.tsx  # [A · 구현] Recharts, 기간/통화 라벨
+        │   └── TrendChart.tsx  # [A · 구현] Recharts, 기간/통화 라벨, PNG 복사·저장
         ├── hooks/
         │   └── useApi.ts  # [A · 구현] Abort/stale/state
         ├── pages/
-        │   ├── AgentPage.tsx  # [A · 구현] 채팅방·Context·응답 렌더
-        │   ├── ComparePage.tsx  # [A · 구현] 2~5개 비교·분석
-        │   ├── DetailPage.tsx  # [A · 구현] 기업 상세·근거
-        │   └── ExplorePage.tsx  # [A · 구현] 검색·정렬·페이지·선택·중앙값 우선 표시
+        │   ├── AgentPage.tsx  # [A · 구현] 채팅방·Context·응답 렌더, 답변 복사·다운로드(MD/조건부 CSV)
+        │   ├── ComparePage.tsx  # [A · 구현] 2~5개 비교·분석, 비교 결과 복사·다운로드(MD/CSV)
+        │   ├── DetailPage.tsx  # [A · 구현] 기업 상세·근거, 3기간 재무표·분석 복사·다운로드(MD/CSV)
+        │   └── ExplorePage.tsx  # [A · 구현] 검색·정렬·페이지·선택·중앙값 우선 표시, 현재 페이지 복사·다운로드(MD/CSV)
         ├── tests/
         │   ├── ExplorePage.test.tsx  # [A · 구현] 초기 요청 {}, 재시도·페이지·필터·취소
         │   ├── FinanceTable.test.tsx  # [A · 구현] null/정밀 숫자/근거
@@ -184,6 +186,7 @@ finsight/
         │   └── setup.ts  # [A · 구현] Vitest 초기화
         └── utils/
             ├── chatHistory.ts  # [A · 구현] 채팅방 기록 및 Context 저장·복원
+            ├── exportHelpers.ts  # [A · 구현] 텍스트·PNG 클립보드 복사, MD/CSV/PNG 파일 다운로드
             └── formatters.ts  # [A · 구현] 수치·단위 표시
 ```
 
