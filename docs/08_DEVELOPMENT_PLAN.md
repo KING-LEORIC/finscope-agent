@@ -112,7 +112,6 @@ Reviewer: D (API) / C (수치 UI)
 | 62 | `frontend/src/components/EvidenceModal.tsx`, `TrendChart.tsx` | 원문 근거 복사·다운로드, 차트 PNG 복사·저장 | 61 |
 | 63 | `frontend/src/pages/ExplorePage.tsx`, `DetailPage.tsx`, `ComparePage.tsx` | 현재 페이지 검색 결과, 3기간 재무표·비교 결과의 복사·다운로드 | 61~62 |
 | 64 | `frontend/src/pages/AgentPage.tsx` | 답변 복사·MD 다운로드, 검색·비교 표가 있는 경우 CSV 제공 | 58, 07 F20 |
-| 65 | `frontend/src/tests/ExplorePage.test.tsx`, `pages.test.tsx`, `frontend/e2e/platform.spec.ts` | 09 T13 시험 보강·실행 및 결과 취합 | 61~64 |
 
 
 ## B · Data Engineer
