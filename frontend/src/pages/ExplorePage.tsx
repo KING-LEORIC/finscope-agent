@@ -1,9 +1,9 @@
-// 검색 조건 유지, 페이지 전환, 표시 단위 전환 및 근거 모달 상태 관리 목적
+// 검색 조건 유지, 페이지 전환, 표시 단위 전환, 복사·다운로드 및 근거 모달 상태 관리 목적
 import { useCallback, useEffect, useState } from 'react';
 // 비교 화면 이동, Agent 직행 이동 및 현재 테마 수신 목적
 import { Link, useNavigate, useOutletContext } from 'react-router-dom';
-// 계약 검증 기반 검색 API 및 상태 판별 헬퍼 참조 목적
-import { apiClient, pageState } from '../api/client';
+// 계약 검증 기반 검색 API 및 상태 판별·값 탐색 헬퍼 참조 목적
+import { apiClient, chartPoints, findValue, pageState } from '../api/client';
 // 요청 취소·stale 응답 방어 및 직전 데이터 유지 훅 사용 목적
 import { useApi } from '../hooks/useApi';
 // 탐색 화면 조합 컴포넌트 참조 목적
@@ -12,9 +12,15 @@ import { FinanceTable } from '../components/FinanceTable';
 import { EvidenceModal } from '../components/EvidenceModal';
 import { RequestState, type RequestViewKind } from '../components/RequestState';
 import type { DesignTheme } from '../components/Layout';
-import { type DisplayScale, SCALE_OPTIONS, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
+import { type DisplayScale, SCALE_OPTIONS, formatPeriodLabel, formatValue, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
+import {
+  copyTextToClipboard,
+  getTodayTag,
+  triggerCsvDownload,
+  triggerMarkdownDownload,
+} from '../utils/exportHelpers';
 // 계약 타입 참조 목적
-import type { MetricKey, SearchRequest, SearchResult, Sort } from '../api/types';
+import type { MetricKey, SearchRequest, SearchResult, SearchRow, Sort } from '../api/types';
 
 /**
  * 시안 A~E의 AI 질문 입력 시 즉시 AI Agent 화면(/agent)으로 넘어가 새 채팅으로 질의를 실행하는 기업 탐색 페이지
@@ -39,6 +45,72 @@ const QUICK_PROMPTS = [
   '부채비율이 100% 이하인 기업',
   '삼성전자 수익성 분석해줘',
 ];
+
+/**
+ * 3기간 매출 시계열을 텍스트 추세 표기로 변환
+ */
+function formatExploreRevenueTrend(row: SearchRow): string {
+  const revSeries = row.series.find((s) => s.key === 'revenue');
+  if (!revSeries) return '-';
+  const valid = chartPoints(revSeries)
+    .map((pt) => pt.y)
+    .filter((v): v is number => v !== null);
+  if (valid.length < 2) return 'N/A';
+  const first = valid[0];
+  const last = valid[valid.length - 1];
+  if (last > first) return '상승 ↗';
+  if (last < first) return '하락 ↘';
+  return '보합 →';
+}
+
+/**
+ * 현재 탐색 표를 마크다운 문자열로 직렬화
+ */
+function formatExploreMarkdown(data: SearchResult, scale: DisplayScale): string {
+  const p = data.applied.period;
+  const parts: string[] = [
+    `# 기업 탐색 결과 (${formatPeriodLabel(p)} · 페이지 ${data.page})`,
+    `- 전체 ${data.total}건 중 현재 페이지 ${data.rows.length}건 (기준: ${data.applied.currency} · ${data.applied.fs_div ?? '전체 FS'})`,
+    '',
+    '| 기업명 | 종목코드 | 기준 | 매출액 | 영업이익 | 영업이익률 | 부채비율 | ROE | 매출 추이 |',
+    '| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | :---: |',
+    ...data.rows.map((row) => {
+      const rev = formatValue(findValue(row.values, 'revenue', p), scale);
+      const op = formatValue(findValue(row.values, 'operating_income', p), scale);
+      const opm = formatValue(findValue(row.values, 'operating_margin', p), scale);
+      const debt = formatValue(findValue(row.values, 'debt_ratio', p), scale);
+      const roe = formatValue(findValue(row.values, 'roe', p), scale);
+      return `| ${row.company.corp_name} | ${row.company.stock_code} | ${row.company.fs_div}/${row.company.currency} | ${rev} | ${op} | ${opm} | ${debt} | ${roe} | ${formatExploreRevenueTrend(row)} |`;
+    }),
+  ];
+  return parts.join('\n');
+}
+
+/**
+ * 현재 탐색 표를 CSV 2차원 배열로 직렬화
+ */
+function formatExploreCsvRows(data: SearchResult, scale: DisplayScale): string[][] {
+  const p = data.applied.period;
+  const periodLabel = formatPeriodLabel(p);
+  const rows: string[][] = [
+    ['기업명', '종목코드', '기준', '기간', '매출액', '영업이익', '영업이익률', '부채비율', 'ROE', '매출 추이'],
+  ];
+  for (const row of data.rows) {
+    rows.push([
+      row.company.corp_name,
+      row.company.stock_code,
+      `${row.company.fs_div}/${row.company.currency}`,
+      periodLabel,
+      formatValue(findValue(row.values, 'revenue', p), scale),
+      formatValue(findValue(row.values, 'operating_income', p), scale),
+      formatValue(findValue(row.values, 'operating_margin', p), scale),
+      formatValue(findValue(row.values, 'debt_ratio', p), scale),
+      formatValue(findValue(row.values, 'roe', p), scale),
+      formatExploreRevenueTrend(row),
+    ]);
+  }
+  return rows;
+}
 
 /**
  * 시안 B 전용: 탐색 테이블 오른쪽에 고정되어 질문을 입력하면 즉시 /agent로 연결해 주는 코파일럿 패널
@@ -111,7 +183,7 @@ function CopilotSidePanel({
 }
 
 /**
- * 시안 A~E 전환, [원문|만|억|조] 표시 단위 전환 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
+ * 시안 A~E 전환, [원문|만|억|조] 표시 단위 전환, 복사·다운로드 및 AI Agent 직행 연결을 지원하는 기업 탐색 페이지
  */
 export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps) {
   const outlet = useOutletContext<{ theme?: DesignTheme } | null>();
@@ -123,6 +195,8 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
   const [agentInput, setAgentInput] = useState('');
   const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
+  const [copied, setCopied] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
 
   const { state, lastData, execute } = useApi<[SearchRequest], SearchResult>(
     (req, signal) => apiClient.search(req, signal)
@@ -131,6 +205,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
   const runSearch = useCallback(
     (req: SearchRequest) => {
       setLastRequest(req);
+      setDownloadMenuOpen(false);
       void execute(req);
     },
     [execute]
@@ -187,6 +262,33 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
     return val !== null ? `${val}%` : 'N/A';
   };
 
+  const handleCopyTable = async () => {
+    if (!displayData || displayData.rows.length === 0) return;
+    const ok = await copyTextToClipboard(formatExploreMarkdown(displayData, displayScale));
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  const handleDownloadMarkdown = () => {
+    if (!displayData || displayData.rows.length === 0) return;
+    triggerMarkdownDownload(
+      formatExploreMarkdown(displayData, displayScale),
+      `finsight_explore_${getTodayTag()}_p${displayData.page}.md`
+    );
+    setDownloadMenuOpen(false);
+  };
+
+  const handleDownloadCsv = () => {
+    if (!displayData || displayData.rows.length === 0) return;
+    triggerCsvDownload(
+      formatExploreCsvRows(displayData, displayScale),
+      `finsight_explore_${getTodayTag()}_p${displayData.page}.csv`
+    );
+    setDownloadMenuOpen(false);
+  };
+
   const scaleToggle = (
     <div
       role="group"
@@ -232,8 +334,70 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
           </p>
         </div>
 
-        {/* 하단 플로팅 비교 바·상단 메뉴와 중복되는 우상단 비교 버튼 제거 후 단위 토글만 유지 */}
         <div className="flex flex-wrap items-center gap-2">
+          {displayData && displayData.rows.length > 0 && (
+            <>
+              <button
+                type="button"
+                aria-label="검색 결과 복사"
+                title="현재 페이지 검색 결과 복사"
+                onClick={() => void handleCopyTable()}
+                className="fs-input inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:opacity-80"
+              >
+                <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  {copied ? (
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                  ) : (
+                    <>
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </>
+                  )}
+                </svg>
+                <span>{copied ? '복사됨' : '복사'}</span>
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  aria-label="검색 결과 다운로드"
+                  title="검색 결과 다운로드 (.md / .csv)"
+                  onClick={() => setDownloadMenuOpen((prev) => !prev)}
+                  className="fs-input inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:opacity-80"
+                >
+                  <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+                    />
+                  </svg>
+                  <span>다운로드</span>
+                </button>
+                {downloadMenuOpen && (
+                  <div
+                    className="absolute right-0 top-full z-30 mt-1.5 flex w-40 flex-col rounded-xl border p-1 shadow-lg"
+                    style={{ backgroundColor: 'var(--fs-bg-card)', borderColor: 'var(--fs-border)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={handleDownloadMarkdown}
+                      className="rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100/80"
+                    >
+                      마크다운 (.md)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadCsv}
+                      className="rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100/80"
+                    >
+                      엑셀 표 (.csv)
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
           {scaleToggle}
         </div>
       </div>
