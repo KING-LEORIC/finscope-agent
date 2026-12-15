@@ -1,4 +1,4 @@
-// URL 기업코드 추출 및 로컬 기간/모달 상태 관리 목적
+// URL 기업코드 추출 및 로컬 기간/모달/복사·다운로드 상태 관리 목적
 // - useEffect, useState : 상세 조회 자동 실행, 로컬 기간 슬롯 전환 및 근거 모달 제어
 // - Link, useParams : 탐색 복귀 경로 및 :corpCode 파라미터 추출
 import { useEffect, useState } from 'react';
@@ -15,13 +15,19 @@ import { MetricCard } from '../components/MetricCard';
 import { TrendChart } from '../components/TrendChart';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
-// 정밀 문자열 포맷터 참조 목적
+// 정밀 문자열 포맷터 및 복사·다운로드 유틸리티 참조 목적
 import { type DisplayScale, SCALE_OPTIONS, filterVisibleWarnings, formatPeriodLabel, formatStatusReason, formatValue, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
+import {
+  copyTextToClipboard,
+  getTodayTag,
+  triggerCsvDownload,
+  triggerMarkdownDownload,
+} from '../utils/exportHelpers';
 // 계약 타입 참조 목적
 import type { AnalysisResult, DetailResult, Key, Period } from '../api/types';
 
 /**
- * 9개 핵심 계정, 6개 비율, 3기간 재무표, 금액/% 분리 차트, 근거 모달 및 AI 분석을 제공하는 기업 상세 페이지
+ * 9개 핵심 계정, 6개 비율, 3기간 재무표, 금액/% 분리 차트, 근거 모달, 복사·다운로드 및 AI 분석을 제공하는 기업 상세 페이지
  */
 
 const ACCOUNT_ITEMS: Array<{ key: Key; label: string }> = [
@@ -48,6 +54,70 @@ const METRIC_ITEMS: Array<{ key: Key; label: string }> = [
 const PERIODS: Period[] = ['two_back', 'previous', 'current'];
 
 /**
+ * 기업 상세 3개년 전체 시계열과 AI 분석 결과(존재 시)를 마크다운 문자열로 직렬화
+ */
+function formatDetailMarkdown(
+  d: DetailResult,
+  selectedPeriod: Period,
+  scale: DisplayScale,
+  analysis: AnalysisResult | null
+): string {
+  const allValues = [...d.accounts, ...d.metrics];
+  const allItems = [...ACCOUNT_ITEMS, ...METRIC_ITEMS];
+
+  const parts: string[] = [
+    `# ${d.company.corp_name} (${d.company.stock_code}) 재무 상세`,
+    `- 기업코드 ${d.company.corp_code} · 공시 ${d.company.rcept_no} · ${d.company.fs_div} · ${d.company.currency} · 선택 기준: ${formatPeriodLabel(selectedPeriod)}`,
+    '',
+    '## 3개년 전체 재무 지표',
+    `| 항목 | ${PERIODS.map((p) => formatPeriodLabel(p)).join(' | ')} |`,
+    '| --- | ---: | ---: | ---: |',
+    ...allItems.map((item) => {
+      const vals = PERIODS.map((p) => formatValue(findValue(allValues, item.key, p), scale));
+      return `| ${item.label} | ${vals.join(' | ')} |`;
+    }),
+  ];
+
+  if (analysis) {
+    if (analysis.summary) {
+      parts.push('', '## AI 재무 분석 요약', analysis.summary);
+    }
+    for (const sec of analysis.sections) {
+      parts.push('', `### ${sec.title}`, sec.text);
+    }
+  }
+
+  return parts.join('\n');
+}
+
+/**
+ * 기업 상세 3개년 전체 시계열을 CSV 2차원 배열로 직렬화
+ */
+function formatDetailCsvRows(d: DetailResult, scale: DisplayScale): string[][] {
+  const allValues = [...d.accounts, ...d.metrics];
+  const rows: string[][] = [
+    ['구분', '항목', ...PERIODS.map((p) => formatPeriodLabel(p))],
+  ];
+
+  for (const item of ACCOUNT_ITEMS) {
+    rows.push([
+      '계정',
+      item.label,
+      ...PERIODS.map((p) => formatValue(findValue(allValues, item.key, p), scale)),
+    ]);
+  }
+  for (const item of METRIC_ITEMS) {
+    rows.push([
+      '비율',
+      item.label,
+      ...PERIODS.map((p) => formatValue(findValue(allValues, item.key, p), scale)),
+    ]);
+  }
+
+  return rows;
+}
+
+/**
  * 단일 기업의 3기간 재무 카드·표·시계열 차트·근거 및 AI 분석 결과 렌더링
  */
 export function DetailPage() {
@@ -56,6 +126,8 @@ export function DetailPage() {
   const [selectedPeriod, setSelectedPeriod] = useState<Period>('current');
   const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
 
   const detailApi = useApi<[string], DetailResult>((code, signal) => apiClient.detail(code, signal));
   const analyzeApi = useApi<[string, Period], AnalysisResult>((code, period, signal) =>
@@ -63,10 +135,38 @@ export function DetailPage() {
   );
 
   useEffect(() => {
+    setCopied(false);
+    setDownloadMenuOpen(false);
     if (!corpCode) return;
     analyzeApi.reset();
     void detailApi.execute(corpCode);
   }, [corpCode, detailApi.execute, analyzeApi.reset]);
+
+  const handleCopyDetail = async (d: DetailResult) => {
+    const analysis = analyzeApi.state.kind === 'success' ? analyzeApi.state.data : null;
+    const ok = await copyTextToClipboard(formatDetailMarkdown(d, selectedPeriod, displayScale, analysis));
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  const handleDownloadMarkdown = (d: DetailResult) => {
+    const analysis = analyzeApi.state.kind === 'success' ? analyzeApi.state.data : null;
+    triggerMarkdownDownload(
+      formatDetailMarkdown(d, selectedPeriod, displayScale, analysis),
+      `finsight_${d.company.corp_name}_${getTodayTag()}.md`
+    );
+    setDownloadMenuOpen(false);
+  };
+
+  const handleDownloadCsv = (d: DetailResult) => {
+    triggerCsvDownload(
+      formatDetailCsvRows(d, displayScale),
+      `finsight_${d.company.corp_name}_${getTodayTag()}.csv`
+    );
+    setDownloadMenuOpen(false);
+  };
 
   return (
     <section className="space-y-6">
@@ -142,7 +242,7 @@ export function DetailPage() {
 
           return (
             <div className="space-y-6">
-              {/* 기업 메타 헤더 및 경고 */}
+              {/* 기업 메타 헤더, 복사·다운로드 및 경고 */}
               <div className="rounded-lg border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
@@ -153,14 +253,74 @@ export function DetailPage() {
                       기업코드 {d.company.corp_code} · 공시 {d.company.rcept_no} · {d.company.fs_div} · {d.company.currency}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    disabled={analyzeApi.state.kind === 'loading'}
-                    onClick={() => void analyzeApi.execute(d.company.corp_code, selectedPeriod)}
-                    className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    {analyzeApi.state.kind === 'loading' ? 'AI 분석 중...' : 'AI 재무 분석 요청'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="기업 상세 내용 복사"
+                      title="3개년 재무 표 및 AI 분석 복사"
+                      onClick={() => void handleCopyDetail(d)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        {copied ? (
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        ) : (
+                          <>
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                          </>
+                        )}
+                      </svg>
+                      <span>{copied ? '복사됨' : '복사'}</span>
+                    </button>
+
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-label="기업 상세 다운로드"
+                        title="기업 상세 다운로드 (.md / .csv)"
+                        onClick={() => setDownloadMenuOpen((prev) => !prev)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+                          />
+                        </svg>
+                        <span>다운로드</span>
+                      </button>
+
+                      {downloadMenuOpen && (
+                        <div className="absolute right-0 top-full z-30 mt-1.5 flex w-40 flex-col rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadMarkdown(d)}
+                            className="rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+                          >
+                            마크다운 (.md)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadCsv(d)}
+                            className="rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+                          >
+                            엑셀 표 (.csv)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={analyzeApi.state.kind === 'loading'}
+                      onClick={() => void analyzeApi.execute(d.company.corp_code, selectedPeriod)}
+                      className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      {analyzeApi.state.kind === 'loading' ? 'AI 분석 중...' : 'AI 재무 분석 요청'}
+                    </button>
+                  </div>
                 </div>
 
                 {(() => {
@@ -291,5 +451,5 @@ export function DetailPage() {
 }
 
 /**
- * 3기간 원문 데이터, 금액/% 축 분리 차트, 공통 AnalysisPanel 및 근거 모달을 결합한 기업 상세 페이지
+ * 3기간 원문 데이터, 금액/% 축 분리 차트, 공통 AnalysisPanel, 복사·다운로드 및 근거 모달을 결합한 기업 상세 페이지
  */
