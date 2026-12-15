@@ -1,4 +1,4 @@
-// 모달 열림 시 근거 ID별 병렬 조회 및 키보드(ESC) 닫기 제어 목적
+// 모달 열림 시 근거 ID별 병렬 조회, 복사·다운로드 및 키보드(ESC) 닫기 제어 목적
 // - useEffect, useState : 개별 근거 성공/실패 결과를 독립적으로 수집·렌더링
 import { useEffect, useState } from 'react';
 // 근거 단건 조회 API 클라이언트 참조 목적
@@ -7,13 +7,17 @@ import { apiClient, HttpError } from '../api/client';
 // 근거 응답 타입 참조 목적
 // - Evidence : 원문 금액, 원본 행 번호, 공시번호, 계정 ID 타입 보장
 import type { Evidence } from '../api/types';
-// 기수 라벨 및 단위 미검증 안내 상수 참조 목적
-// - UNVERIFIED_SCALE_NOTICE : 근거 모달에도 동일한 단위 미검증 고지 노출
-// - formatPeriodLabel : 기수명 공란 시 기본 슬롯명 보완
+// 기수 라벨, 단위 미검증 안내 상수 및 복사/다운로드 유틸리티 참조 목적
 import { UNVERIFIED_SCALE_NOTICE, formatPeriodLabel } from '../utils/formatters';
+import {
+  copyTextToClipboard,
+  getTodayTag,
+  triggerCsvDownload,
+  triggerMarkdownDownload,
+} from '../utils/exportHelpers';
 
 /**
- * 복수 evidence_ids를 독립적으로 조회해 일부가 실패해도 성공한 원문 근거와 단위 경고를 유지 표시하는 모달
+ * 복수 evidence_ids를 독립적으로 조회해 일부가 실패해도 성공한 원문 근거, 단위 경고 및 복사·다운로드를 유지 표시하는 모달
  */
 
 type EvidenceItemState =
@@ -27,14 +31,66 @@ type EvidenceModalProps = {
 };
 
 /**
- * 선택된 수치의 DART 공시 원문, 계정명, 원문 금액, 행 번호를 모달로 표시
+ * 조회된 원문 근거 목록을 마크다운 문자열로 직렬화
+ */
+function formatEvidenceMarkdown(title: string, items: EvidenceItemState[]): string {
+  const parts: string[] = [`# 원문 근거: ${title}`, ''];
+  for (const item of items) {
+    if (!item.ok) continue;
+    const d = item.data;
+    parts.push(
+      `## ${d.company.corp_name} · ${d.sj_div} · ${d.account_nm} (${formatPeriodLabel(d.period, d.period_label)})`,
+      `- 원문 금액: ${d.raw_amount || '공란'} (${d.company.currency})`,
+      `- 계정 ID: ${d.account_id}`,
+      `- 공시번호: ${d.company.rcept_no}`,
+      `- 재무제표 구분: ${d.company.fs_div}`,
+      `- 원본 CSV 행 번호: ${d.source_row_ids.join(', ')}`,
+      ''
+    );
+  }
+  return parts.join('\n');
+}
+
+/**
+ * 조회된 원문 근거 목록을 CSV 2차원 배열로 직렬화
+ */
+function formatEvidenceCsvRows(items: EvidenceItemState[]): string[][] {
+  const rows: string[][] = [
+    ['근거ID', '기업명', '재무제표구분', '보고서구분', '기간', '계정명', '계정ID', '원문금액', '통화', '공시번호', '원본CSV행번호'],
+  ];
+  for (const item of items) {
+    if (!item.ok) continue;
+    const d = item.data;
+    rows.push([
+      item.id,
+      d.company.corp_name,
+      d.company.fs_div,
+      d.sj_div,
+      formatPeriodLabel(d.period, d.period_label),
+      d.account_nm,
+      d.account_id,
+      d.raw_amount || '공란',
+      d.company.currency,
+      d.company.rcept_no,
+      d.source_row_ids.join('; '),
+    ]);
+  }
+  return rows;
+}
+
+/**
+ * 선택된 수치의 DART 공시 원문, 계정명, 원문 금액, 행 번호를 모달로 표시하고 복사·다운로드를 제공
  */
 export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProps) {
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState<EvidenceItemState[]>([]);
+  const [copied, setCopied] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
 
   // 모달이 열리거나 evidenceIds가 바뀔 때마다 모든 ID를 병렬 조회(일부 실패 허용)
   useEffect(() => {
+    setCopied(false);
+    setDownloadMenuOpen(false);
     if (!evidenceIds || evidenceIds.length === 0) {
       setItems([]);
       return;
@@ -80,6 +136,29 @@ export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProp
 
   if (!evidenceIds) return null;
 
+  const hasValidEvidence = !loading && items.some((item) => item.ok);
+
+  const handleCopy = async () => {
+    if (!hasValidEvidence) return;
+    const ok = await copyTextToClipboard(formatEvidenceMarkdown(title, items));
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  const handleDownloadMd = () => {
+    if (!hasValidEvidence) return;
+    triggerMarkdownDownload(formatEvidenceMarkdown(title, items), `finsight_evidence_${getTodayTag()}.md`);
+    setDownloadMenuOpen(false);
+  };
+
+  const handleDownloadCsv = () => {
+    if (!hasValidEvidence) return;
+    triggerCsvDownload(formatEvidenceCsvRows(items), `finsight_evidence_${getTodayTag()}.csv`);
+    setDownloadMenuOpen(false);
+  };
+
   return (
     <div
       role="dialog"
@@ -92,18 +171,58 @@ export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProp
         className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl text-slate-900"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
           <h2 id="evidence-modal-title" className="text-lg font-bold text-slate-900">
             원문 근거: {title}
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="근거 모달 닫기"
-            className="rounded-md px-2.5 py-1 text-sm text-slate-500 hover:bg-slate-100"
-          >
-            닫기
-          </button>
+          <div className="flex items-center gap-1.5">
+            {hasValidEvidence && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  {copied ? '복사됨' : '복사'}
+                </button>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setDownloadMenuOpen((prev) => !prev)}
+                    className="rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    다운로드 ▾
+                  </button>
+                  {downloadMenuOpen && (
+                    <div className="absolute right-0 top-full z-10 mt-1 flex w-36 flex-col rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+                      <button
+                        type="button"
+                        onClick={handleDownloadMd}
+                        className="rounded px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+                      >
+                        마크다운 (.md)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadCsv}
+                        className="rounded px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+                      >
+                        엑셀 표 (.csv)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="근거 모달 닫기"
+              className="rounded-md px-2.5 py-1 text-sm text-slate-500 hover:bg-slate-100"
+            >
+              닫기
+            </button>
+          </div>
         </div>
 
         <p className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs text-amber-800">
@@ -152,5 +271,5 @@ export function EvidenceModal({ title, evidenceIds, onClose }: EvidenceModalProp
 }
 
 /**
- * 복수 근거 독립 조회와 v7.3 단위 미검증 안내를 모달 내부에서 일관되게 제공하는 컴포넌트
+ * 복수 근거 독립 조회, v7.3 단위 미검증 안내 및 모달 내부 복사·다운로드를 제공하는 컴포넌트
  */
