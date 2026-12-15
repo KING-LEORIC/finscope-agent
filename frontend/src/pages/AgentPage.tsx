@@ -156,6 +156,90 @@ function formatAnswerForClipboard(res: AgentResponse, scale: DisplayScale): stri
 }
 
 /**
+ * 응답에 CSV로 추출 가능한 검색/비교 표가 포함되어 있는지 확인
+ */
+function hasDownloadableTable(res: AgentResponse): boolean {
+  const panels = agentPanels(res);
+  return (
+    (panels.includes('search') && Boolean(res.search?.rows.length)) ||
+    (panels.includes('comparison') && Boolean(res.comparison?.companies.length))
+  );
+}
+
+/**
+ * CSV 셀 값의 쉼표·따옴표·줄바꿈을 안전하게 이스케이프
+ */
+function escapeCsvCell(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+/**
+ * 검색·비교 표를 현재 선택된 표시 단위의 CSV 문자열로 직렬화
+ */
+function formatTableAsCsv(res: AgentResponse, scale: DisplayScale): string {
+  const panels = agentPanels(res);
+  const lines: string[] = [];
+
+  if (panels.includes('search') && res.search?.rows.length) {
+    const p = res.search.applied.period;
+    const periodLabel = formatPeriodLabel(p);
+    lines.push(['기업명', '종목코드', '기준', '기간', '매출액', '영업이익', '영업이익률', '부채비율', 'ROE', '매출 추이'].join(','));
+    for (const row of res.search.rows) {
+      const cells = [
+        row.company.corp_name,
+        row.company.stock_code,
+        `${row.company.fs_div}/${row.company.currency}`,
+        periodLabel,
+        formatValue(findValue(row.values, 'revenue', p), scale),
+        formatValue(findValue(row.values, 'operating_income', p), scale),
+        formatValue(findValue(row.values, 'operating_margin', p), scale),
+        formatValue(findValue(row.values, 'debt_ratio', p), scale),
+        formatValue(findValue(row.values, 'roe', p), scale),
+        formatRevenueTrend(row),
+      ];
+      lines.push(cells.map(escapeCsvCell).join(','));
+    }
+  } else if (panels.includes('comparison') && res.comparison?.companies.length) {
+    const p = res.comparison.period;
+    const periodLabel = formatPeriodLabel(p);
+    lines.push(['기업', '기준', '기간', '매출액', '영업이익률', '부채비율', 'ROE'].join(','));
+    for (const d of res.comparison.companies) {
+      const vals = [...d.accounts, ...d.metrics];
+      const cells = [
+        d.company.corp_name,
+        `${d.company.fs_div}/${d.company.currency}`,
+        periodLabel,
+        formatValue(findValue(vals, 'revenue', p), scale),
+        formatValue(findValue(vals, 'operating_margin', p), scale),
+        formatValue(findValue(vals, 'debt_ratio', p), scale),
+        formatValue(findValue(vals, 'roe', p), scale),
+      ];
+      lines.push(cells.map(escapeCsvCell).join(','));
+    }
+  }
+
+  return lines.join('\n');
+}
+
+/**
+ * 생성된 텍스트를 브라우저 Blob 다운로드로 저장
+ */
+function triggerBlobDownload(content: string, filename: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/**
  * 좁은 대화 컬럼과 가변 확장 데이터 패널, 통합 하단 컴포저를 렌더링
  */
 export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
@@ -178,6 +262,8 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
   const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
   // 최근 복사된 답변 ID(복사 아이콘 체크 피드백 표시용)
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  // 표 포함 답변의 다운로드 형식 선택 메뉴가 열린 답변 ID
+  const [downloadMenuId, setDownloadMenuId] = useState<number | null>(null);
 
   const handledNavKeyRef = useRef<string | null>(null);
   // 새 질문·답변 추가 시 최신 대화(하단)로 자동 스크롤하기 위한 앵커 참조
@@ -336,6 +422,34 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
     } catch {
       // 클립보드 권한이 없는 환경 무시
     }
+  };
+
+  /**
+   * AI 답변 전체를 마크다운(.md) 파일로 다운로드
+   */
+  const handleDownloadMarkdown = (entryId: number, res: AgentResponse) => {
+    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    triggerBlobDownload(
+      formatAnswerForClipboard(res, displayScale),
+      `finsight_${dateTag}_${entryId}.md`,
+      'text/markdown;charset=utf-8'
+    );
+    setDownloadMenuId(null);
+  };
+
+  /**
+   * 검색·비교 표를 엑셀 호환 UTF-8 BOM CSV(.csv) 파일로 다운로드
+   */
+  const handleDownloadCsv = (entryId: number, res: AgentResponse) => {
+    const csv = formatTableAsCsv(res, displayScale);
+    if (!csv) return;
+    const dateTag = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    triggerBlobDownload(
+      `\uFEFF${csv}`,
+      `finsight_${dateTag}_${entryId}.csv`,
+      'text/csv;charset=utf-8'
+    );
+    setDownloadMenuId(null);
   };
 
   return (
@@ -637,9 +751,9 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
                     </div>
                   )}
 
-                  {/* 답변 하단 액션(좌측 정렬 복사 아이콘) 및 추천 후속 질문 칩 */}
+                  {/* 답변 하단 액션(좌측 정렬 복사·스마트 다운로드 아이콘) 및 추천 후속 질문 칩 */}
                   <div className="mx-auto w-full max-w-3xl space-y-2.5 pl-9">
-                    <div className="flex items-center gap-2">
+                    <div className="relative flex items-center gap-2">
                       <button
                         type="button"
                         aria-label="답변 복사"
@@ -659,6 +773,52 @@ export function AgentPage({ selectedCodes, onToggleSelect }: AgentPageProps) {
                         </svg>
                         {isCopied && <span className="pr-1 text-[11px]">복사됨</span>}
                       </button>
+
+                      <div className="relative">
+                        <button
+                          type="button"
+                          aria-label="답변 다운로드"
+                          title={hasDownloadableTable(res) ? '파일 다운로드 (.md / .csv)' : '마크다운(.md) 다운로드'}
+                          onClick={() => {
+                            if (hasDownloadableTable(res)) {
+                              setDownloadMenuId((prev) => (prev === item.id ? null : item.id));
+                            } else {
+                              handleDownloadMarkdown(item.id, res);
+                            }
+                          }}
+                          className="fs-muted inline-flex items-center gap-1 rounded-full p-1.5 text-xs transition-colors hover:bg-slate-200/60"
+                        >
+                          <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.8">
+                            <path
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+                            />
+                          </svg>
+                        </button>
+
+                        {downloadMenuId === item.id && hasDownloadableTable(res) && (
+                          <div
+                            className="absolute bottom-full left-0 z-30 mb-1.5 flex w-40 flex-col rounded-xl border p-1 shadow-lg"
+                            style={{ backgroundColor: 'var(--fs-bg-card)', borderColor: 'var(--fs-border)' }}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadMarkdown(item.id, res)}
+                              className="rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100/80"
+                            >
+                              마크다운 (.md)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadCsv(item.id, res)}
+                              className="rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100/80"
+                            >
+                              엑셀 표 (.csv)
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {res.suggestions.length > 0 && (
