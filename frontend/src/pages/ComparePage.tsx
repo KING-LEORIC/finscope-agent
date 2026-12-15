@@ -1,4 +1,4 @@
-// 비교 대상 변경 시 이전 결과 폐기, 기간·지표 탭 전환 및 근거 모달 상태 관리 목적
+// 비교 대상 변경 시 이전 결과 폐기, 기간·지표 탭 전환, 복사·다운로드 및 근거 모달 상태 관리 목적
 import { useEffect, useState } from 'react';
 // 탐색 화면 이동 링크 제공 목적
 import { Link } from 'react-router-dom';
@@ -12,8 +12,14 @@ import { RequestState } from '../components/RequestState';
 import { TrendChart } from '../components/TrendChart';
 import { AnalysisPanel } from '../components/AnalysisPanel';
 import { EvidenceModal } from '../components/EvidenceModal';
-// 정밀 문자열 포맷터 및 내부 경고 필터 참조 목적
+// 정밀 문자열 포맷터, 내부 경고 필터 및 복사·다운로드 유틸리티 참조 목적
 import { type DisplayScale, SCALE_OPTIONS, filterVisibleWarnings, formatDeltaValue, formatPeriodLabel, formatStatusReason, formatValue, getSavedDisplayScale, saveDisplayScale } from '../utils/formatters';
+import {
+  copyTextToClipboard,
+  getTodayTag,
+  triggerCsvDownload,
+  triggerMarkdownDownload,
+} from '../utils/exportHelpers';
 // 계약 타입 참조 목적
 import type { AnalysisResult, CompareResult, Key, Period } from '../api/types';
 
@@ -52,6 +58,126 @@ const CHART_TABS: Array<{ key: Key; label: string; isRatio: boolean }> = [
 const PERIODS: Period[] = ['two_back', 'previous', 'current'];
 
 /**
+ * 기업 비교 요약 표와 3개년 전체 시계열을 CSV 2차원 배열로 직렬화
+ */
+function formatCompareCsvRows(cmp: CompareResult, baseCode: string, scale: DisplayScale): string[][] {
+  const summaryHeaders = [
+    '구분',
+    ...cmp.companies.flatMap((d, idx) =>
+      idx === 0 ? [`${d.company.corp_name} (기준)`] : [d.company.corp_name, `${d.company.corp_name} 차이`]
+    ),
+  ];
+  const rows: string[][] = [
+    [`[비교 요약 · ${formatPeriodLabel(cmp.period)}]`],
+    summaryHeaders,
+  ];
+
+  for (const row of COMPARE_ROWS) {
+    const cells: string[] = [row.label];
+    cmp.companies.forEach((d, idx) => {
+      const val = findValue([...d.accounts, ...d.metrics], row.key, cmp.period);
+      cells.push(formatValue(val, scale));
+      if (idx > 0) {
+        const diff = cmp.differences.find(
+          (x) =>
+            x.base_corp_code === baseCode &&
+            x.target_corp_code === d.company.corp_code &&
+            x.key === row.key &&
+            x.period === cmp.period
+        );
+        cells.push(diff ? formatDeltaValue(diff.delta, diff.unit, scale) : '-');
+      }
+    });
+    rows.push(cells);
+  }
+
+  rows.push([], ['[3개년 전체 시계열]'], ['기업', '지표', ...PERIODS.map((p) => formatPeriodLabel(p))]);
+  for (const d of cmp.companies) {
+    const allVals = [...d.accounts, ...d.metrics];
+    for (const row of COMPARE_ROWS) {
+      rows.push([
+        d.company.corp_name,
+        row.label,
+        ...PERIODS.map((p) => formatValue(findValue(allVals, row.key, p), scale)),
+      ]);
+    }
+  }
+
+  return rows;
+}
+
+/**
+ * 기업 비교 요약 표, 3개년 전체 시계열 및 AI 비교 분석 결과(존재 시)를 마크다운 문자열로 직렬화
+ */
+function formatCompareMarkdown(
+  cmp: CompareResult,
+  baseCode: string,
+  scale: DisplayScale,
+  analysis: AnalysisResult | null
+): string {
+  const baseCompany = cmp.companies[0].company;
+  const headers = [
+    '구분',
+    ...cmp.companies.flatMap((d, idx) =>
+      idx === 0 ? [`${d.company.corp_name} (기준)`] : [d.company.corp_name, `${d.company.corp_name} 차이`]
+    ),
+  ];
+  const alignments = headers.map((_, idx) => (idx === 0 ? '---' : '---:'));
+
+  const parts: string[] = [
+    `# 기업 비교 요약 (${formatPeriodLabel(cmp.period)})`,
+    `- 비교 기준: ${baseCompany.fs_div} · ${baseCompany.currency} · ${formatPeriodLabel(cmp.period)} (기준 기업: ${baseCompany.corp_name})`,
+    '',
+    `| ${headers.join(' | ')} |`,
+    `| ${alignments.join(' | ')} |`,
+  ];
+
+  for (const row of COMPARE_ROWS) {
+    const cells: string[] = [row.label];
+    cmp.companies.forEach((d, idx) => {
+      const val = findValue([...d.accounts, ...d.metrics], row.key, cmp.period);
+      cells.push(formatValue(val, scale));
+      if (idx > 0) {
+        const diff = cmp.differences.find(
+          (x) =>
+            x.base_corp_code === baseCode &&
+            x.target_corp_code === d.company.corp_code &&
+            x.key === row.key &&
+            x.period === cmp.period
+        );
+        cells.push(diff ? formatDeltaValue(diff.delta, diff.unit, scale) : '-');
+      }
+    });
+    parts.push(`| ${cells.join(' | ')} |`);
+  }
+
+  parts.push(
+    '',
+    '## 3개년 전체 시계열 수치',
+    `| 기업 | 지표 | ${PERIODS.map((p) => formatPeriodLabel(p)).join(' | ')} |`,
+    '| --- | --- | ---: | ---: | ---: |'
+  );
+  for (const d of cmp.companies) {
+    const allVals = [...d.accounts, ...d.metrics];
+    for (const row of COMPARE_ROWS) {
+      const periodVals = PERIODS.map((p) => formatValue(findValue(allVals, row.key, p), scale));
+      parts.push(`| ${d.company.corp_name} | ${row.label} | ${periodVals.join(' | ')} |`);
+    }
+  }
+
+  if (analysis) {
+    if (analysis.summary) {
+      parts.push('', '## AI 비교 분석 요약', analysis.summary);
+    }
+    for (const sec of analysis.sections) {
+      parts.push('', `### ${sec.title}`, sec.text);
+    }
+  }
+
+  return parts.join('\n');
+}
+
+/**
  * 좌측(비교 요약 표 + 주요 지표 추이 2분할 차트) / 우측(AI 비교 분석 패널) 레이어 구성
  */
 export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps) {
@@ -59,6 +185,8 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
   const [displayScale, setDisplayScale] = useState<DisplayScale>(() => getSavedDisplayScale());
   const [activeChartKey, setActiveChartKey] = useState<Key>('revenue');
   const [evidenceTarget, setEvidenceTarget] = useState<{ title: string; ids: string[] } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
 
   const compareApi = useApi<[string[], Period], CompareResult>((codes, p, signal) =>
     apiClient.compare({ corp_codes: codes, period: p }, signal)
@@ -69,6 +197,8 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
 
   // 선택 기업이나 기간이 바뀌면 기존 분석/비교 결과를 즉시 폐기하고 2개 이상일 때만 재조회
   useEffect(() => {
+    setCopied(false);
+    setDownloadMenuOpen(false);
     analyzeApi.reset();
     if (selectedCodes.length < 2) {
       compareApi.reset();
@@ -78,6 +208,32 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
   }, [selectedCodes, period, compareApi.execute, compareApi.reset, analyzeApi.reset]);
 
   const baseCode = selectedCodes[0];
+
+  const handleCopyCompare = async (cmp: CompareResult) => {
+    const analysis = analyzeApi.state.kind === 'success' ? analyzeApi.state.data : null;
+    const ok = await copyTextToClipboard(formatCompareMarkdown(cmp, baseCode, displayScale, analysis));
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  };
+
+  const handleDownloadMarkdown = (cmp: CompareResult) => {
+    const analysis = analyzeApi.state.kind === 'success' ? analyzeApi.state.data : null;
+    triggerMarkdownDownload(
+      formatCompareMarkdown(cmp, baseCode, displayScale, analysis),
+      `finsight_compare_${getTodayTag()}.md`
+    );
+    setDownloadMenuOpen(false);
+  };
+
+  const handleDownloadCsv = (cmp: CompareResult) => {
+    triggerCsvDownload(
+      formatCompareCsvRows(cmp, baseCode, displayScale),
+      `finsight_compare_${getTodayTag()}.csv`
+    );
+    setDownloadMenuOpen(false);
+  };
 
   return (
     <section className="space-y-6">
@@ -171,7 +327,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
 
             return (
               <div className="space-y-4">
-                {/* 상단 기준 및 AI 비교 실행 바 */}
+                {/* 상단 기준 및 AI 비교·복사·다운로드 실행 바 */}
                 <div className="fs-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className="font-semibold">비교 기준</span>
@@ -182,14 +338,77 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
                       (기준 기업: {cmp.companies[0].company.corp_name})
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    disabled={analyzeApi.state.kind === 'loading'}
-                    onClick={() => void analyzeApi.execute(selectedCodes, cmp.period)}
-                    className="fs-btn-primary rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
-                  >
-                    {analyzeApi.state.kind === 'loading' ? 'AI 비교 분석 중...' : 'AI 비교 분석'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      aria-label="비교 결과 복사"
+                      title="비교 요약·3개년 시계열·AI 분석 복사"
+                      onClick={() => void handleCopyCompare(cmp)}
+                      className="fs-input inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium hover:opacity-80"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                        {copied ? (
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                        ) : (
+                          <>
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                          </>
+                        )}
+                      </svg>
+                      <span>{copied ? '복사됨' : '복사'}</span>
+                    </button>
+
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-label="비교 결과 다운로드"
+                        title="비교 결과 다운로드 (.md / .csv)"
+                        onClick={() => setDownloadMenuOpen((prev) => !prev)}
+                        className="fs-input inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium hover:opacity-80"
+                      >
+                        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"
+                          />
+                        </svg>
+                        <span>다운로드</span>
+                      </button>
+
+                      {downloadMenuOpen && (
+                        <div
+                          className="absolute right-0 top-full z-30 mt-1.5 flex w-40 flex-col rounded-xl border p-1 shadow-lg"
+                          style={{ backgroundColor: 'var(--fs-bg-card)', borderColor: 'var(--fs-border)' }}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadMarkdown(cmp)}
+                            className="rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100/80"
+                          >
+                            마크다운 (.md)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadCsv(cmp)}
+                            className="rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-slate-100/80"
+                          >
+                            엑셀 표 (.csv)
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={analyzeApi.state.kind === 'loading'}
+                      onClick={() => void analyzeApi.execute(selectedCodes, cmp.period)}
+                      className="fs-btn-primary rounded-lg px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
+                    >
+                      {analyzeApi.state.kind === 'loading' ? 'AI 비교 분석 중...' : 'AI 비교 분석'}
+                    </button>
+                  </div>
                 </div>
 
                 {visibleWarnings.length > 0 && (
