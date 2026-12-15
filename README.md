@@ -265,7 +265,7 @@ npm run build
 | --- | --- | --- |
 | 김주영 | PM / Frontend | 프로젝트 관리, UI·UX, React 화면 구현, API 연동 |
 | 박효진 | Data Engineer | 재무 데이터 보강·검증, ETL, SQLite, KRX 갱신, Repository |
-| 고진석 | AI Engineer | 재무 지표·추이·비교 계산, LLM 분석 및 품질 검증 |
+| 고진석 | AI Engineer | 재무 계산 엔진 및 근거 기반 LLM 분석 설계 및 프롬프트 엔지니어링 |
 | 박범준 | Agent Engineer / Backend | FastAPI, 공통 모델, Agent 라우팅·도구 실행·문맥 처리 |
 
 ## 11. 프로젝트 문서
