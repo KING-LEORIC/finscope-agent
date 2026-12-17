@@ -342,7 +342,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                 aria-label="검색 결과 복사"
                 title="현재 페이지 검색 결과 복사"
                 onClick={() => void handleCopyTable()}
-                className="fs-input inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:opacity-80"
+                className="fs-input inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium hover:opacity-80"
               >
                 <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
                   {copied ? (
@@ -363,7 +363,7 @@ export function ExplorePage({ selectedCodes, onToggleSelect }: ExplorePageProps)
                   aria-label="검색 결과 다운로드"
                   title="검색 결과 다운로드 (.md / .csv)"
                   onClick={() => setDownloadMenuOpen((prev) => !prev)}
-                  className="fs-input inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium hover:opacity-80"
+                  className="fs-input inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium hover:opacity-80"
                 >
                   <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
                     <path
