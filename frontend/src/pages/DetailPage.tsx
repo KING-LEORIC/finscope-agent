@@ -199,19 +199,24 @@ export function DetailPage() {
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-white p-1">
-          {PERIODS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setSelectedPeriod(p)}
-              className={`rounded px-3 py-1 text-xs font-medium ${
-                selectedPeriod === p ? 'bg-blue-600 text-white' : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {formatPeriodLabel(p)}
-            </button>
-          ))}
+          <div
+            role="group"
+            aria-label="조회 기간 선택"
+            className="flex items-center rounded-full border p-0.5"
+            style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+          >
+            {PERIODS.map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => setSelectedPeriod(p)}
+                className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-all ${
+                  selectedPeriod === p ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
+                }`}
+              >
+                {formatPeriodLabel(p)}
+              </button>
+            ))}
           </div>
         </div>
       </div>
