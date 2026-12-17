@@ -249,7 +249,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
           <div
             role="group"
             aria-label="금액 표시 단위 선택"
-            className="flex items-center rounded-lg border p-0.5"
+            className="flex items-center rounded-full border p-0.5"
             style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
           >
             {SCALE_OPTIONS.map((opt) => (
@@ -260,7 +260,7 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
                   setDisplayScale(opt.id);
                   saveDisplayScale(opt.id);
                 }}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+                className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-all ${
                   displayScale === opt.id ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
                 }`}
               >
