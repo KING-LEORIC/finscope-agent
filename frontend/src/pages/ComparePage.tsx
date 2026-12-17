@@ -268,14 +268,19 @@ export function ComparePage({ selectedCodes, onToggleSelect }: ComparePageProps)
               </button>
             ))}
           </div>
-          <div className="fs-card flex items-center gap-1 p-1">
+          <div
+            role="group"
+            aria-label="조회 기간 선택"
+            className="flex items-center rounded-full border p-0.5"
+            style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
+          >
             {PERIODS.map((p) => (
               <button
                 key={p}
                 type="button"
                 onClick={() => setPeriod(p)}
-                className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
-                  period === p ? 'fs-btn-primary' : 'fs-muted hover:opacity-80'
+                className={`rounded-full px-2.5 py-0.5 text-xs font-medium transition-all ${
+                  period === p ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
                 }`}
               >
                 {formatPeriodLabel(p)}
