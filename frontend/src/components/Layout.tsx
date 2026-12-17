@@ -89,7 +89,7 @@ export function Layout({ selectedCount }: LayoutProps) {
     <div
       role="group"
       aria-label="디자인 시안 선택"
-      className="flex flex-wrap items-center rounded-lg border p-0.5"
+      className="flex flex-wrap items-center rounded-full border p-0.5"
       style={{ backgroundColor: 'var(--fs-bg-subtle)', borderColor: 'var(--fs-border)' }}
     >
       {THEME_OPTIONS.map((opt) => {
@@ -99,7 +99,7 @@ export function Layout({ selectedCount }: LayoutProps) {
             key={opt.id}
             type="button"
             onClick={() => setTheme(opt.id)}
-            className={`rounded-md px-2.5 py-1 text-xs font-medium transition-all ${
+            className={`rounded-full px-2.5 py-1 text-xs font-medium transition-all ${
               active ? 'fs-btn-primary shadow-xs' : 'fs-muted hover:opacity-80'
             }`}
           >
